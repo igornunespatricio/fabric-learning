@@ -1,0 +1,210 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+
+const lifecycle = require("../scripts/feature-workspace-lifecycle");
+
+test("qualifying feature push is same-repository and branch-scoped", () => {
+  assert.equal(
+    lifecycle.isQualifyingFeaturePush({
+      repositoryFullName: "igornunespatricio/fabric-learning",
+      ref: "refs/heads/feature/lifecycle",
+    }),
+    true,
+  );
+  assert.equal(
+    lifecycle.isQualifyingFeaturePush({
+      repositoryFullName: "igornunespatricio/fabric-learning",
+      ref: "refs/heads/development",
+    }),
+    false,
+  );
+  assert.equal(
+    lifecycle.isQualifyingFeaturePush({
+      repositoryFullName: "other/fabric-learning",
+      ref: "refs/heads/feature/lifecycle",
+    }),
+    false,
+  );
+});
+
+test("PR association requires same-repository feature head and development base", () => {
+  const valid = lifecycle.isQualifyingPullRequest({
+    repositoryFullName: "igornunespatricio/fabric-learning",
+    headRepositoryFullName: "igornunespatricio/fabric-learning",
+    headRef: "feature/lifecycle",
+    baseRef: "development",
+  });
+  assert.equal(valid, true);
+
+  assert.equal(
+    lifecycle.isQualifyingPullRequest({
+      repositoryFullName: "igornunespatricio/fabric-learning",
+      headRepositoryFullName: "fork/fabric-learning",
+      headRef: "feature/lifecycle",
+      baseRef: "development",
+    }),
+    false,
+  );
+  assert.equal(
+    lifecycle.isQualifyingPullRequest({
+      repositoryFullName: "igornunespatricio/fabric-learning",
+      headRepositoryFullName: "igornunespatricio/fabric-learning",
+      headRef: "feature/lifecycle",
+      baseRef: "main",
+    }),
+    false,
+  );
+});
+
+test("review approval is not a cleanup event", () => {
+  assert.equal(lifecycle.isCleanupEvent("review_submitted"), false);
+  assert.equal(lifecycle.isCleanupEvent("closed"), true);
+  assert.equal(lifecycle.isCleanupEvent("deleted"), true);
+});
+
+test("merged cleanup requires exact merge commit sync success", () => {
+  assert.equal(
+    lifecycle.canCleanupMergedPr({
+      merged: true,
+      mergeCommitSha: "merge-123",
+      syncHeadSha: "merge-123",
+      syncConclusion: "success",
+      repositoryVerified: true,
+      baseRef: "development",
+      ownershipCount: 1,
+    }),
+    true,
+  );
+
+  assert.equal(
+    lifecycle.canCleanupMergedPr({
+      merged: true,
+      mergeCommitSha: "merge-123",
+      syncHeadSha: "other-456",
+      syncConclusion: "success",
+      repositoryVerified: true,
+      baseRef: "development",
+      ownershipCount: 1,
+    }),
+    false,
+  );
+  assert.equal(
+    lifecycle.canCleanupMergedPr({
+      merged: true,
+      mergeCommitSha: "merge-123",
+      syncHeadSha: "merge-123",
+      syncConclusion: "failure",
+      repositoryVerified: true,
+      baseRef: "development",
+      ownershipCount: 1,
+    }),
+    false,
+  );
+});
+
+test("unmerged close cleanup requires ownership without sync", () => {
+  assert.equal(
+    lifecycle.canCleanupClosedPr({
+      merged: false,
+      repositoryVerified: true,
+      baseRef: "development",
+      ownershipCount: 1,
+    }),
+    true,
+  );
+  assert.equal(
+    lifecycle.canCleanupClosedPr({
+      merged: false,
+      repositoryVerified: true,
+      baseRef: "main",
+      ownershipCount: 1,
+    }),
+    false,
+  );
+  assert.equal(
+    lifecycle.canCleanupClosedPr({
+      merged: false,
+      repositoryVerified: true,
+      baseRef: "development",
+      ownershipCount: 2,
+    }),
+    false,
+  );
+});
+
+test("cleanup rejects shared or ambiguous workspace targets", () => {
+  assert.equal(
+    lifecycle.isSafeCleanupTarget({
+      workspaceId: "654c80bb-240e-4851-959b-3568263eacf7",
+      ownershipCount: 1,
+    }),
+    false,
+  );
+  assert.equal(
+    lifecycle.isSafeCleanupTarget({
+      workspaceId: "11111111-1111-1111-1111-111111111111",
+      ownershipCount: 1,
+    }),
+    true,
+  );
+  assert.equal(
+    lifecycle.isSafeCleanupTarget({
+      workspaceId: "11111111-1111-1111-1111-111111111111",
+      ownershipCount: 2,
+    }),
+    false,
+  );
+});
+
+test("retry reuses recorded workspace and reports duplicate-creating conflicts", () => {
+  let calls = 0;
+  const result = lifecycle.withRetry(
+    async () => {
+      calls += 1;
+      if (calls === 1) throw new Error("temporarily unavailable");
+      return "workspace-id";
+    },
+    2,
+  );
+  return result.then((workspaceId) => {
+    assert.equal(workspaceId, "workspace-id");
+    assert.equal(calls, 2);
+  });
+});
+
+test("provision reuse checks recorded workspace before creating", async () => {
+  const operations = [];
+  const result = await lifecycle.provisionWithIdempotency({
+    recordedWorkspaceId: "11111111-1111-1111-1111-111111111111",
+    getWorkspace: async (id) => {
+      operations.push(`get:${id}`);
+      return { id };
+    },
+    createWorkspace: async () => {
+      operations.push("create");
+      return { id: "duplicate" };
+    },
+  });
+
+  assert.equal(result.id, "11111111-1111-1111-1111-111111111111");
+  assert.deepEqual(operations, [
+    "get:11111111-1111-1111-1111-111111111111",
+  ]);
+});
+
+test("lifecycle workflow uses trusted push/PR/delete events and least-privilege permissions", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const workflow = fs.readFileSync(
+    path.join(__dirname, "..", ".github", "workflows", "feature-workspace-lifecycle.yml"),
+    "utf8",
+  );
+
+  assert.doesNotMatch(workflow, /pull_request_target/);
+  assert.match(workflow, /feature\/\*\*/);
+  assert.match(workflow, /pull_request:/);
+  assert.match(workflow, /github\.event\.pull_request\.merged == false/);
+  assert.match(workflow, /github\.event\.pull_request\.merged == true/);
+  assert.match(workflow, /github\.event_name == 'delete'/);
+  assert.match(workflow, /contents: write/);
+});

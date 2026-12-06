@@ -1,0 +1,166 @@
+name: Feature Workspace Lifecycle
+
+on:
+  push:
+    branches:
+      - "feature/**"
+  delete:
+    branches:
+      - "feature/**"
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+    branches:
+      - development
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  provision:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Provisions isolated feature workspace
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          FABRIC_CAPACITY_ID: ${{ secrets.FABRIC_CAPACITY_ID }}
+        run: node scripts/feature-workspace-lifecycle.js provision "${{ github.ref_name }}"
+
+      - name: Persist ownership manifest
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .fabric/feature-workspaces
+          if ! git diff --cached --quiet; then
+            git diff --cached --stat
+            git commit -m "chore: record feature workspace ownership"
+            git push origin "HEAD:${{ github.ref }}"
+          else
+            echo "Ownership manifest unchanged"
+          fi
+
+  associate-pr:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'development' &&
+      github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Verify and associate ownership record
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          node -e 'const l=require("./scripts/feature-workspace-lifecycle"); const b=process.env.BRANCH; const m=l.readManifest(b); if(!m){throw new Error("Missing ownership record for "+b)} m.prNumber=Number(process.env.PR_NUMBER); l.writeManifest(b,m);'
+
+      - name: Persist PR association
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .fabric/feature-workspaces
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: associate feature workspace with PR #${{ github.event.pull_request.number }}"
+            git push origin "HEAD:${{ github.event.pull_request.head.ref }}"
+          else
+            echo "PR association unchanged"
+          fi
+
+  close-unmerged:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'closed' &&
+      github.event.pull_request.merged == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'development'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: development
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Remove unmerged feature resources
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: node scripts/feature-workspace-lifecycle.js close-unmerged "${{ github.event.pull_request.head.ref }}" "${{ github.event.pull_request.head.sha }}"
+
+  close-merged:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'closed' &&
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'development'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: development
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Remove feature resources after verified merge sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: node scripts/feature-workspace-lifecycle.js close-merged "${{ github.event.pull_request.head.ref }}" "${{ github.event.pull_request.merge_commit_sha }}" "${{ github.event.pull_request.head.sha }}"
+
+  abandoned-branch:
+    if: github.event_name == 'delete'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.before }}
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Remove abandoned feature workspace
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: node scripts/feature-workspace-lifecycle.js delete "${{ github.event.ref }}"
