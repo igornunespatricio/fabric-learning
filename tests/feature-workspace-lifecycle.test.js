@@ -386,6 +386,38 @@ test("PR association refuses manifests belonging to another branch or repository
   );
 });
 
+test("merged cleanup prefers the manifest checked out from development", () => {
+  const developmentManifest = { workspaceId: "merged-workspace" };
+  let fetchCalls = 0;
+
+  const result = lifecycle.getCleanupManifest("feature/lifecycle", "head-sha", {
+    read: () => developmentManifest,
+    fetch: () => {
+      fetchCalls += 1;
+      return null;
+    },
+  });
+
+  assert.equal(result, developmentManifest);
+  assert.equal(fetchCalls, 0);
+});
+
+test("merged cleanup falls back to the PR head when development has no manifest", () => {
+  const headManifest = { workspaceId: "head-workspace" };
+  let fetched;
+
+  const result = lifecycle.getCleanupManifest("feature/lifecycle", "head-sha", {
+    read: () => null,
+    fetch: (branch, sha) => {
+      fetched = { branch, sha };
+      return headManifest;
+    },
+  });
+
+  assert.equal(result, headManifest);
+  assert.deepEqual(fetched, { branch: "feature/lifecycle", sha: "head-sha" });
+});
+
 test("non-retriable Fabric authentication errors fail immediately with actionable guidance", async () => {
   let requests = 0;
   await lifecycle.fabricRequest(

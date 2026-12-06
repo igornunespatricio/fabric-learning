@@ -699,6 +699,14 @@ function fetchManifestFromGitHub(branch, sha) {
   }
 }
 
+function getCleanupManifest(
+  branch,
+  headSha,
+  { read = readManifest, fetch = fetchManifestFromGitHub } = {},
+) {
+  return read(branch) || fetch(branch, headSha);
+}
+
 async function waitForDevelopmentSync(mergeCommitSha) {
   const workflow = process.env.DEVELOPMENT_SYNC_WORKFLOW || "Sync Development after merge";
   for (let attempt = 0; attempt < 30; attempt += 1) {
@@ -797,7 +805,7 @@ async function runCli() {
   if (mode === "close-merged") {
     const mergeCommitSha = process.argv[4];
     const headSha = process.argv[5] || mergeCommitSha;
-    const manifest = fetchManifestFromGitHub(branch, headSha);
+    const manifest = getCleanupManifest(branch, headSha);
     if (!manifest) {
       console.error(`Missing ownership record for ${branch}; preserving workspace.`);
       process.exitCode = 1;
@@ -866,4 +874,5 @@ module.exports = {
   deleteFeatureWorkspace,
   readManifest,
   writeManifest,
+  getCleanupManifest,
 };
