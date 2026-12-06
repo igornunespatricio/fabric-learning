@@ -41,13 +41,17 @@ jobs:
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           FABRIC_CAPACITY_ID: ${{ secrets.FABRIC_CAPACITY_ID }}
+          FABRIC_GITHUB_CONNECTION_ID: ${{ secrets.FABRIC_GITHUB_CONNECTION_ID }}
         run: node scripts/feature-workspace-lifecycle.js provision "${{ github.ref_name }}"
 
       - name: Persist ownership manifest
+        if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .fabric/feature-workspaces
+          if [ -d .fabric/feature-workspaces ]; then
+            git add .fabric/feature-workspaces
+          fi
           if ! git diff --cached --quiet; then
             git diff --cached --stat
             git commit -m "chore: record feature workspace ownership"
@@ -81,15 +85,19 @@ jobs:
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           FABRIC_CAPACITY_ID: ${{ secrets.FABRIC_CAPACITY_ID }}
+          FABRIC_GITHUB_CONNECTION_ID: ${{ secrets.FABRIC_GITHUB_CONNECTION_ID }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: node scripts/feature-workspace-lifecycle.js associate "$BRANCH" "$PR_NUMBER"
 
       - name: Persist PR association
+        if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .fabric/feature-workspaces
+          if [ -d .fabric/feature-workspaces ]; then
+            git add .fabric/feature-workspaces
+          fi
           if ! git diff --cached --quiet; then
             git commit -m "chore: associate feature workspace with PR #${{ github.event.pull_request.number }}"
             git push origin "HEAD:${{ github.event.pull_request.head.ref }}"

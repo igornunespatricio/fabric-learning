@@ -192,6 +192,71 @@ test("provision reuse checks recorded workspace before creating", async () => {
   ]);
 });
 
+test("GitHub connect requires an explicit configured Fabric connection", () => {
+  const request = lifecycle.buildGitConnectRequest({
+    branch: "feature/lifecycle",
+    connectionId: "11111111-1111-1111-1111-111111111111",
+  });
+
+  assert.deepEqual(request.myGitCredentials, {
+    source: "ConfiguredConnection",
+    connectionId: "11111111-1111-1111-1111-111111111111",
+  });
+  assert.deepEqual(request.gitProviderDetails, {
+    gitProviderType: "GitHub",
+    ownerName: "igornunespatricio",
+    repositoryName: "fabric-learning",
+    branchName: "feature/lifecycle",
+    directoryName: "/",
+  });
+  assert.throws(
+    () =>
+      lifecycle.buildGitConnectRequest({
+        branch: "feature/lifecycle",
+        connectionId: "",
+      }),
+    /FABRIC_GITHUB_CONNECTION_ID/,
+  );
+  assert.throws(
+    () =>
+      lifecycle.buildGitConnectRequest({
+        branch: "feature/lifecycle",
+        connectionId: "not-a-guid",
+      }),
+    /FABRIC_GITHUB_CONNECTION_ID/i,
+  );
+});
+
+test("workspace recovery only accepts a unique exact lifecycle-owned workspace", () => {
+  const workspace = {
+    id: "11111111-1111-1111-1111-111111111111",
+    displayName: "Feature - feature/lifecycle",
+    description: "Lifecycle workspace for igornunespatricio/fabric-learning:feature/lifecycle",
+    capacityId: "22222222-2222-2222-2222-222222222222",
+    type: "Workspace",
+  };
+  const criteria = {
+    displayName: workspace.displayName,
+    description: workspace.description,
+    capacityId: workspace.capacityId,
+  };
+
+  assert.equal(lifecycle.findOwnedWorkspace([workspace], criteria), workspace);
+  assert.throws(
+    () =>
+      lifecycle.findOwnedWorkspace(
+        [{ ...workspace, description: "unrelated" }],
+        criteria,
+      ),
+    /no exact lifecycle ownership match/,
+  );
+  assert.throws(
+    () =>
+      lifecycle.findOwnedWorkspace([workspace, workspace], criteria),
+    /ambiguous lifecycle workspaces/i,
+  );
+});
+
 test("PR association provisions and records a missing ownership manifest", async () => {
   const writes = [];
   const result = await lifecycle.associatePullRequest({
@@ -249,17 +314,23 @@ test("non-retriable Fabric authentication errors fail immediately with actionabl
       "POST",
       "/workspaces",
       {},
-      async () => ({
-        ok: false,
-        status: 401,
-        text: async () =>
-          JSON.stringify({
-            requestId: "request-123",
-            errorCode: "Unauthorized",
-            message: "The caller is not authenticated to access this resource",
-            isRetriable: false,
-          }),
-      }),
+      async (_url, options) => {
+        assert.equal(
+          options.headers["x-ms-fabric-skill"],
+          "git-integration-operations-cli",
+        );
+        return {
+          ok: false,
+          status: 401,
+          text: async () =>
+            JSON.stringify({
+              requestId: "request-123",
+              errorCode: "Unauthorized",
+              message: "The caller is not authenticated to access this resource",
+              isRetriable: false,
+            }),
+        };
+      },
     );
   };
 
@@ -268,6 +339,49 @@ test("non-retriable Fabric authentication errors fail immediately with actionabl
     /Create workspaces.*tenant setting.*security group.*capacity.*request-123/i,
   );
   assert.equal(requests, 1);
+});
+
+test("Fabric long-running Git operations poll and return the operation result", async () => {
+  const requests = [];
+  const result = await lifecycle.fabricRequest(
+    "token-not-logged",
+    "POST",
+    "/workspaces/workspace-id/git/initializeConnection",
+    { initializationStrategy: "PreferRemote" },
+    async (url, options) => {
+      requests.push({ url, options });
+      if (url.endsWith("/initializeConnection")) {
+        return {
+          ok: true,
+          status: 202,
+          headers: { get: (name) => name === "x-ms-operation-id" ? "operation-1" : null },
+          text: async () => "",
+        };
+      }
+      if (url.endsWith("/operations/operation-1")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ status: "Succeeded" }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({ requiredAction: "UpdateFromGit", workspaceHead: "head" }),
+      };
+    },
+  );
+
+  assert.equal(result.requiredAction, "UpdateFromGit");
+  assert.equal(requests.length, 3);
+  assert.ok(
+    requests.every(
+      ({ options }) =>
+        options.headers["x-ms-fabric-skill"] === "git-integration-operations-cli",
+    ),
+  );
 });
 
 test("lifecycle workflow uses trusted push/PR/delete events and least-privilege permissions", () => {
@@ -285,4 +399,6 @@ test("lifecycle workflow uses trusted push/PR/delete events and least-privilege 
   assert.match(workflow, /github\.event\.pull_request\.merged == true/);
   assert.match(workflow, /github\.event_name == 'delete'/);
   assert.match(workflow, /contents: write/);
+  assert.match(workflow, /FABRIC_GITHUB_CONNECTION_ID: \$\{\{ secrets\.FABRIC_GITHUB_CONNECTION_ID \}\}/);
+  assert.match(workflow, /if: always\(\)/);
 });

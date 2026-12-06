@@ -37,6 +37,53 @@ function isSafeCleanupTarget({ workspaceId, ownershipCount }) {
   );
 }
 
+function buildGitConnectRequest({ branch, connectionId }) {
+  if (
+    typeof connectionId !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      connectionId,
+    )
+  ) {
+    throw new Error(
+      "Missing or invalid FABRIC_GITHUB_CONNECTION_ID; configure a Fabric GitHub source-control connection and set its ID as a repository secret.",
+    );
+  }
+  return {
+    gitProviderDetails: {
+      gitProviderType: "GitHub",
+      ownerName: "igornunespatricio",
+      repositoryName: "fabric-learning",
+      branchName: branch,
+      directoryName: "/",
+    },
+    myGitCredentials: {
+      source: "ConfiguredConnection",
+      connectionId,
+    },
+  };
+}
+
+function findOwnedWorkspace(workspaces, { displayName, description, capacityId }) {
+  const named = workspaces.filter((workspace) => workspace.displayName === displayName);
+  if (named.length === 0) return null;
+  if (named.length !== 1) {
+    throw new Error(`Ambiguous lifecycle workspaces named ${displayName}`);
+  }
+
+  const [workspace] = named;
+  if (
+    workspace.type !== "Workspace" ||
+    workspace.description !== description ||
+    workspace.capacityId !== capacityId ||
+    !isSafeCleanupTarget({ workspaceId: workspace.id, ownershipCount: 1 })
+  ) {
+    throw new Error(
+      `Workspace ${displayName} exists but has no exact lifecycle ownership match`,
+    );
+  }
+  return workspace;
+}
+
 function canCleanupClosedPr({
   merged,
   repositoryVerified,
@@ -165,9 +212,17 @@ async function fabricRequest(token, method, urlPath, body, fetchImpl = fetch) {
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
+      "x-ms-fabric-skill": "git-integration-operations-cli",
     },
     body: body ? JSON.stringify(body) : undefined,
   });
+  if (response.status === 202) {
+    const operationId = response.headers?.get("x-ms-operation-id");
+    if (!operationId) {
+      throw new Error(`Fabric ${method} ${urlPath} returned 202 without an operation ID`);
+    }
+    return waitForFabricOperation(token, operationId, fetchImpl);
+  }
   const text = await response.text();
   if (!response.ok) {
     let details = null;
@@ -208,6 +263,34 @@ async function fabricRequest(token, method, urlPath, body, fetchImpl = fetch) {
   return text ? JSON.parse(text) : null;
 }
 
+async function waitForFabricOperation(token, operationId, fetchImpl) {
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const operation = await fabricRequest(
+      token,
+      "GET",
+      `/operations/${operationId}`,
+      undefined,
+      fetchImpl,
+    );
+    if (operation.status === "Succeeded") {
+      return fabricRequest(
+        token,
+        "GET",
+        `/operations/${operationId}/result`,
+        undefined,
+        fetchImpl,
+      );
+    }
+    if (operation.status === "Failed" || operation.status === "Undefined") {
+      throw new Error(
+        `Fabric operation ${operationId} ended with status ${operation.status}`,
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+  }
+  throw new Error(`Fabric operation ${operationId} timed out`);
+}
+
 async function getFabricToken() {
   const tenantId = process.env.AZURE_TENANT_ID;
   const clientId = process.env.AZURE_CLIENT_ID;
@@ -241,69 +324,169 @@ async function provisionFeatureWorkspace(branch) {
   if (!capacityId) throw new Error("Missing FABRIC_CAPACITY_ID");
 
   const token = await getFabricToken();
-  const existing = readManifest(branch);
-  if (existing?.workspaceId) {
-    const workspace = await withRetry(
-      () => fabricRequest(token, "GET", `/workspaces/${existing.workspaceId}`),
+  const workspaceName = `Feature - ${branch}`.replace(/[^a-zA-Z0-9 -]/g, "-");
+  const description = `Lifecycle workspace for ${REPOSITORY}:${branch}`;
+  let manifest = readManifest(branch);
+  let workspace;
+
+  if (manifest) {
+    if (
+      manifest.repository !== REPOSITORY ||
+      manifest.branch !== branch ||
+      !isSafeCleanupTarget({ workspaceId: manifest.workspaceId, ownershipCount: 1 })
+    ) {
+      throw new Error(`Ownership record mismatch for ${branch}`);
+    }
+    workspace = await withRetry(
+      () => fabricRequest(token, "GET", `/workspaces/${manifest.workspaceId}`),
       3,
     );
+    findOwnedWorkspace([workspace], {
+      displayName: workspaceName,
+      description,
+      capacityId,
+    });
     console.log(`Reusing recorded workspace ${workspace.id}`);
-    return existing;
-  }
-
-  const workspaceName = `Feature - ${branch}`.replace(/[^a-zA-Z0-9 -]/g, "-");
-  const workspace = await provisionWithIdempotency({
-    getWorkspace: (id) => fabricRequest(token, "GET", `/workspaces/${id}`),
-    createWorkspace: async () => {
-      const list = await fabricRequest(token, "GET", "/workspaces");
-      const exact = (list.value || []).find((item) => item.displayName === workspaceName);
-      if (exact) {
-        throw new Error(
-          `Refusing to create duplicate: workspace ${workspaceName} already exists as ${exact.id} but has no manifest`,
-        );
-      }
-      return fabricRequest(token, "POST", "/workspaces", {
+  } else {
+    const list = await fabricRequest(token, "GET", "/workspaces");
+    const named = (list.value || []).filter(
+      (item) => item.displayName === workspaceName,
+    );
+    if (named.length > 1) {
+      throw new Error(`Ambiguous lifecycle workspaces named ${workspaceName}`);
+    }
+    if (named.length === 1) {
+      const candidate = await withRetry(
+        () => fabricRequest(token, "GET", `/workspaces/${named[0].id}`),
+        3,
+      );
+      workspace = findOwnedWorkspace([candidate], {
         displayName: workspaceName,
-        description: `Lifecycle workspace for ${REPOSITORY}:${branch}`,
+        description,
         capacityId,
       });
-    },
-  });
+      console.log(`Recovering unrecorded lifecycle workspace ${workspace.id}`);
+    }
 
-  const branchParts = branch.replace(/^feature\//, "");
-  await withRetry(
-    () =>
-      fabricRequest(token, "POST", `/workspaces/${workspace.id}/git/connect`, {
-        gitProviderDetails: {
-          gitProviderType: "GitHub",
-          ownerName: "igornunespatricio",
-          repositoryName: "fabric-learning",
-          branchName: branch,
-          directoryName: "/",
-        },
-      }),
-    3,
-  );
-  await withRetry(
-    () =>
-      fabricRequest(
-        token,
-        "POST",
-        `/workspaces/${workspace.id}/git/initializeConnection`,
-      ),
-    3,
-  );
+    if (!workspace) {
+      buildGitConnectRequest({
+        branch,
+        connectionId: process.env.FABRIC_GITHUB_CONNECTION_ID,
+      });
+      workspace = await withRetry(
+        () =>
+          fabricRequest(token, "POST", "/workspaces", {
+            displayName: workspaceName,
+            description,
+            capacityId,
+          }),
+        3,
+      );
+    }
 
-  const manifest = {
-    schemaVersion: 1,
-    repository: REPOSITORY,
+    manifest = {
+      schemaVersion: 1,
+      repository: REPOSITORY,
+      branch,
+      workspaceId: workspace.id,
+      workspaceName,
+      capacityId,
+      sourceWorkspaceId: DEVELOPMENT_WORKSPACE_ID,
+      status: "created",
+      prNumber: null,
+    };
+    writeManifest(branch, manifest);
+  }
+
+  const connectRequest = buildGitConnectRequest({
     branch,
-    workspaceId: workspace.id,
-    workspaceName,
-    capacityId,
-    sourceWorkspaceId: DEVELOPMENT_WORKSPACE_ID,
+    connectionId: process.env.FABRIC_GITHUB_CONNECTION_ID,
+  });
+  let gitConnection = await withRetry(
+    () =>
+      fabricRequest(token, "GET", `/workspaces/${workspace.id}/git/connection`),
+    3,
+  );
+  if (gitConnection.gitConnectionState === "NotConnected") {
+    await withRetry(
+      () =>
+        fabricRequest(
+          token,
+          "POST",
+          `/workspaces/${workspace.id}/git/connect`,
+          connectRequest,
+        ),
+      3,
+    );
+    gitConnection = await withRetry(
+      () =>
+        fabricRequest(token, "GET", `/workspaces/${workspace.id}/git/connection`),
+      3,
+    );
+  }
+
+  const gitProvider = gitConnection.gitProviderDetails;
+  if (
+    gitProvider?.gitProviderType !== "GitHub" ||
+    gitProvider.ownerName !== "igornunespatricio" ||
+    gitProvider.repositoryName !== "fabric-learning" ||
+    gitProvider.branchName !== branch ||
+    gitProvider.directoryName !== "/"
+  ) {
+    throw new Error(
+      `Workspace ${workspace.id} is connected to an unexpected Git repository or branch`,
+    );
+  }
+
+  if (gitConnection.gitConnectionState !== "ConnectedAndInitialized") {
+    const initialized = await withRetry(
+      () =>
+        fabricRequest(
+          token,
+          "POST",
+          `/workspaces/${workspace.id}/git/initializeConnection`,
+          { initializationStrategy: "PreferRemote" },
+        ),
+      3,
+    );
+    if (initialized.requiredAction === "UpdateFromGit") {
+      if (!initialized.workspaceHead || !initialized.remoteCommitHash) {
+        throw new Error("Git initialization omitted the hashes required for UpdateFromGit");
+      }
+      await withRetry(
+        () =>
+          fabricRequest(
+            token,
+            "POST",
+            `/workspaces/${workspace.id}/git/updateFromGit`,
+            {
+              workspaceHead: initialized.workspaceHead,
+              remoteCommitHash: initialized.remoteCommitHash,
+              conflictResolution: {
+                conflictResolutionType: "Workspace",
+                conflictResolutionPolicy: "PreferRemote",
+              },
+              options: { allowOverrideItems: true },
+            },
+          ),
+        3,
+      );
+    } else if (initialized.requiredAction === "CommitToGit") {
+      throw new Error(
+        `Git initialization requested CommitToGit for ${workspace.id}; refusing to push workspace contents`,
+      );
+    } else if (initialized.requiredAction !== "None") {
+      throw new Error(
+        `Git initialization returned unsupported required action: ${initialized.requiredAction}`,
+      );
+    }
+  }
+
+  manifest = {
+    ...manifest,
     status: "connected",
-    prNumber: null,
+    gitConnectionId: process.env.FABRIC_GITHUB_CONNECTION_ID,
+    gitConnectionState: "ConnectedAndInitialized",
   };
   writeManifest(branch, manifest);
   console.log(`Provisioned and recorded workspace ${workspace.id} for ${branch}`);
@@ -516,6 +699,8 @@ module.exports = {
   isQualifyingPullRequest,
   isCleanupEvent,
   isSafeCleanupTarget,
+  buildGitConnectRequest,
+  findOwnedWorkspace,
   canCleanupClosedPr,
   canCleanupMergedPr,
   withRetry,
