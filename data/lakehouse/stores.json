@@ -1,0 +1,12 @@
+[
+  {
+    "store_id": "store-001",
+    "store_name": "North Harbor",
+    "region": "North"
+  },
+  {
+    "store_id": "store-002",
+    "store_name": "Central Plaza",
+    "region": "Central"
+  }
+]

@@ -1,0 +1,20 @@
+[
+  {
+    "product_id": "product-001",
+    "product_name": "Fictional Trail Bottle",
+    "category": "Drinkware",
+    "unit_price": 18.5
+  },
+  {
+    "product_id": "product-002",
+    "product_name": "Fictional Hike Pack",
+    "category": "Bags",
+    "unit_price": 42
+  },
+  {
+    "product_id": "product-003",
+    "product_name": "Fictional Camp Mug",
+    "category": "Drinkware",
+    "unit_price": 12.75
+  }
+]
