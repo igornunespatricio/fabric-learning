@@ -296,6 +296,7 @@ async function fabricRequest(token, method, urlPath, body, fetchImpl = fetch) {
     const error = new Error(
       `Fabric ${method} ${urlPath} failed (${response.status}): ${text}`,
     );
+    if (details?.errorCode) error.fabricErrorCode = details.errorCode;
     if (details?.isRetriable === false) error.retriable = false;
     throw error;
   }
@@ -312,13 +313,18 @@ async function waitForFabricOperation(token, operationId, fetchImpl) {
       fetchImpl,
     );
     if (operation.status === "Succeeded") {
-      return fabricRequest(
-        token,
-        "GET",
-        `/operations/${operationId}/result`,
-        undefined,
-        fetchImpl,
-      );
+      try {
+        return await fabricRequest(
+          token,
+          "GET",
+          `/operations/${operationId}/result`,
+          undefined,
+          fetchImpl,
+        );
+      } catch (error) {
+        if (error.fabricErrorCode === "OperationHasNoResult") return null;
+        throw error;
+      }
     }
     if (operation.status === "Failed" || operation.status === "Undefined") {
       throw new Error(
@@ -489,12 +495,12 @@ async function provisionFeatureWorkspace(branch) {
         ),
       3,
     );
-    if (initialized.requiredAction === "CommitToGit") {
+    if (initialized?.requiredAction === "CommitToGit") {
       throw new Error(
         `Git initialization requested CommitToGit for ${workspace.id}; refusing to push workspace contents`,
       );
     } else if (
-      initialized.requiredAction !== undefined &&
+      initialized?.requiredAction !== undefined &&
       initialized.requiredAction !== "UpdateFromGit" &&
       initialized.requiredAction !== "None"
     ) {

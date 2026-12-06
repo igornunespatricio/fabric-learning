@@ -450,6 +450,43 @@ test("Fabric long-running Git operations poll and return the operation result", 
   );
 });
 
+test("Fabric long-running operations succeed when the operation has no result body", async () => {
+  const result = await lifecycle.fabricRequest(
+    "token-not-logged",
+    "POST",
+    "/workspaces/workspace-id/git/initializeConnection",
+    { initializationStrategy: "PreferRemote" },
+    async (url) => {
+      if (url.endsWith("/initializeConnection")) {
+        return {
+          ok: true,
+          status: 202,
+          headers: { get: (name) => name === "x-ms-operation-id" ? "operation-2" : null },
+          text: async () => "",
+        };
+      }
+      if (url.endsWith("/operations/operation-2")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ status: "Succeeded" }),
+        };
+      }
+      return {
+        ok: false,
+        status: 400,
+        text: async () =>
+          JSON.stringify({
+            errorCode: "OperationHasNoResult",
+            isRetriable: false,
+          }),
+      };
+    },
+  );
+
+  assert.equal(result, null);
+});
+
 test("lifecycle workflow uses trusted push/PR/delete events and least-privilege permissions", () => {
   const fs = require("node:fs");
   const path = require("node:path");
