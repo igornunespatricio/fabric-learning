@@ -100,6 +100,41 @@ async function provisionWithIdempotency({
   return withRetry(createWorkspace, 3);
 }
 
+async function associatePullRequest({
+  branch,
+  prNumber,
+  read,
+  provision,
+  write,
+}) {
+  if (
+    !isQualifyingFeaturePush({
+      repositoryFullName: REPOSITORY,
+      ref: `refs/heads/${branch}`,
+    }) ||
+    !Number.isInteger(prNumber) ||
+    prNumber < 1
+  ) {
+    throw new Error("Invalid feature branch or pull request number");
+  }
+
+  const manifest = read() || (await provision());
+  if (
+    manifest.repository !== REPOSITORY ||
+    manifest.branch !== branch ||
+    !isSafeCleanupTarget({ workspaceId: manifest.workspaceId, ownershipCount: 1 })
+  ) {
+    throw new Error(`Ownership record mismatch for ${branch}`);
+  }
+  if (manifest.prNumber && manifest.prNumber !== prNumber) {
+    throw new Error(`Workspace for ${branch} is already associated with PR ${manifest.prNumber}`);
+  }
+
+  manifest.prNumber = prNumber;
+  write(branch, manifest);
+  return manifest;
+}
+
 function manifestPath(branch) {
   const safeBranch = branch.replace(/^feature\//, "").replace(/[^a-zA-Z0-9_-]/g, "-");
   return path.join(
@@ -326,6 +361,18 @@ async function runCli() {
     await provisionFeatureWorkspace(branch);
     return;
   }
+  if (mode === "associate") {
+    const prNumber = Number(process.argv[4]);
+    await associatePullRequest({
+      branch,
+      prNumber,
+      read: () => readManifest(branch),
+      provision: () => provisionFeatureWorkspace(branch),
+      write: writeManifest,
+    });
+    console.log(`Associated ${branch} workspace with PR #${prNumber}`);
+    return;
+  }
   if (mode === "delete") {
     const outcome = await deleteFeatureWorkspace(branch);
     if (outcome.deleted) {
@@ -419,7 +466,7 @@ async function runCli() {
     }
     return;
   }
-  throw new Error("Usage: feature-workspace-lifecycle.js <provision|delete|close-unmerged|close-merged>");
+  throw new Error("Usage: feature-workspace-lifecycle.js <provision|associate|delete|close-unmerged|close-merged>");
 }
 
 if (require.main === module) {
@@ -439,6 +486,7 @@ module.exports = {
   canCleanupMergedPr,
   withRetry,
   provisionWithIdempotency,
+  associatePullRequest,
   provisionFeatureWorkspace,
   deleteFeatureWorkspace,
   readManifest,

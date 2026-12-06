@@ -16,6 +16,10 @@ permissions:
   contents: write
   pull-requests: read
 
+concurrency:
+  group: feature-workspace-${{ github.event.pull_request.head.ref || github.ref_name || github.event.ref }}
+  cancel-in-progress: false
+
 jobs:
   provision:
     if: github.event_name == 'push'
@@ -73,10 +77,13 @@ jobs:
       - name: Verify and associate ownership record
         env:
           GH_TOKEN: ${{ github.token }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          FABRIC_CAPACITY_ID: ${{ secrets.FABRIC_CAPACITY_ID }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          node -e 'const l=require("./scripts/feature-workspace-lifecycle"); const b=process.env.BRANCH; const m=l.readManifest(b); if(!m){throw new Error("Missing ownership record for "+b)} m.prNumber=Number(process.env.PR_NUMBER); l.writeManifest(b,m);'
+        run: node scripts/feature-workspace-lifecycle.js associate "$BRANCH" "$PR_NUMBER"
 
       - name: Persist PR association
         run: |

@@ -192,6 +192,43 @@ test("provision reuse checks recorded workspace before creating", async () => {
   ]);
 });
 
+test("PR association provisions and records a missing ownership manifest", async () => {
+  const writes = [];
+  const result = await lifecycle.associatePullRequest({
+    branch: "feature/lifecycle",
+    prNumber: 42,
+    read: () => null,
+    provision: async () => ({
+      repository: lifecycle.REPOSITORY,
+      branch: "feature/lifecycle",
+      workspaceId: "11111111-1111-1111-1111-111111111111",
+    }),
+    write: (branch, manifest) => writes.push({ branch, manifest }),
+  });
+
+  assert.equal(result.prNumber, 42);
+  assert.deepEqual(writes, [{ branch: "feature/lifecycle", manifest: result }]);
+});
+
+test("PR association refuses manifests belonging to another branch or repository", async () => {
+  await assert.rejects(
+    lifecycle.associatePullRequest({
+      branch: "feature/lifecycle",
+      prNumber: 42,
+      read: () => ({
+        repository: "someone/else",
+        branch: "feature/lifecycle",
+        workspaceId: "11111111-1111-1111-1111-111111111111",
+      }),
+      provision: async () => {
+        throw new Error("must not provision over a mismatched record");
+      },
+      write: () => {},
+    }),
+    /ownership record mismatch/i,
+  );
+});
+
 test("lifecycle workflow uses trusted push/PR/delete events and least-privilege permissions", () => {
   const fs = require("node:fs");
   const path = require("node:path");
