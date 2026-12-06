@@ -38,7 +38,7 @@ Run the same test command locally, inspect the workflow triggers/permissions, ve
 
 ## Risks and access
 
-The repository currently has no test harness or Actions workflows. Do not copy secrets into workflow YAML; integration credentials are out of scope for this task. Keep the smoke test intentionally small; Task 04 adds data-contract tests test-first.
+The repository currently has no test harness or Actions workflows. Do not copy secrets into workflow YAML; integration credentials are out of scope for this task. Keep the smoke test intentionally small; Task 06 adds data-contract tests test-first.
 
 ## Commit gate
 

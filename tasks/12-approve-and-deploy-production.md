@@ -38,6 +38,6 @@ Review the pipeline operation result and verify the production item relationship
 
 Production deployment is a material external change. Requires explicit approval, pipeline Admin, appropriate workspace roles, capacity, and operational readiness.
 
-## Commit gate
+## Commit and PR
 
-Present the release outcome and any source changes. Wait for explicit user approval before committing.
+Production deployment still requires the explicit approval described above. For source or documentation changes, follow root `AGENTS.md` and open a PR after validation; the user controls PR approval/merge.

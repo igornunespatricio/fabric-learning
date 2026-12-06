@@ -18,7 +18,7 @@ Capture a concise, reproducible runbook for the completed Fabric CI/CD learning 
 ## Steps
 
 1. Summarize the supported branch and workspace model.
-2. Document how to start a feature, run checks, inspect CI results, and close/clean up its workspace.
+2. Document how to start a feature from a file request, create its branch/workspace, use TDD, open a PR, inspect CI, and clean up its workspace and branch after PR close/merge.
 3. Document Dev sync and manual Test/Prod deployment; add automated steps only if Task 13 was completed.
 4. Record data refresh responsibilities, permissions, capacity assumptions, and current API/preview caveats.
 5. Link the runbook to the task backlog and relevant Microsoft documentation.
@@ -38,6 +38,6 @@ Review links and instructions against the actual completed workflow; remove clai
 
 Fabric capabilities and APIs evolve. Confirm documentation reflects the tested behavior rather than copying aspirational items from the backlog.
 
-## Commit gate
+## Commit and PR
 
-Present the runbook changes and verification. Wait for explicit user approval before committing.
+Follow root `AGENTS.md` and open a PR after link and content validation. The user controls PR approval/merge.

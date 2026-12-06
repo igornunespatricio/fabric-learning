@@ -40,6 +40,6 @@ Test workflow logic in a non-production-safe scenario and verify approvals/check
 
 Requires deployment-pipeline Admin, workspace roles, `Pipeline.Deploy` authorization, tenant-approved identity, and protected environment configuration. API behavior and scopes must be checked against current Microsoft documentation at implementation time.
 
-## Commit gate
+## Commit and PR
 
-Present workflow permissions, tests, and deployment evidence. Wait for explicit user approval before committing.
+Follow root `AGENTS.md` for TDD, task-scoped commits, and PR creation. The user controls PR approval/merge; actual production deployment still requires separate explicit approval.

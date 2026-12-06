@@ -7,7 +7,7 @@ Ensure an approved PR merged to `development` is reflected in the shared Dev Fab
 ## Dependencies
 
 - Task 01: PR-only branch policy is active.
-- Task 06: Dev workspace is connected to `development`.
+- Task 04: Dev workspace is connected to `development`.
 - Task 09: the feature PR integration checks are passing.
 
 ## Scope
@@ -39,6 +39,6 @@ Compare workspace Git status before/after update and verify required items in De
 
 Requires workspace contributor/admin permissions and Fabric Git credentials. API identity support differs by item type; preserve the UI path if an item is not automatable.
 
-## Commit gate
+## Commit and PR
 
-Present sync evidence and any workflow change. Wait for explicit user approval before committing.
+For source or documentation changes, follow root `AGENTS.md` and open a PR after validation. The user controls PR approval/merge. Do not commit unrelated changes.

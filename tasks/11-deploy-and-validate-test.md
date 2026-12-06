@@ -6,7 +6,7 @@ Promote the current Dev stage to Test through the native Fabric deployment pipel
 
 ## Dependencies
 
-- Task 06: pipeline and stage assignments exist.
+- Task 08: pipeline and stage assignments exist.
 - Task 10: Dev has been synced to an approved merge.
 
 ## Scope
@@ -39,6 +39,6 @@ Inspect deployment history and target item relationships; execute the agreed Tes
 
 Requires pipeline Admin and suitable workspace permissions on both stages. Workspaces must have initialized workloads and capacity. A deployment promotes definitions, not data.
 
-## Commit gate
+## Commit and PR
 
-Present deployment and validation results. Wait for explicit user approval before committing any source changes.
+For source or documentation changes, follow root `AGENTS.md` and open a PR after validation. The user controls PR approval/merge. Do not commit unrelated changes.
