@@ -254,6 +254,22 @@ async function fabricRequest(token, method, urlPath, body, fetchImpl = fetch) {
       throw error;
     }
 
+    if (
+      response.status === 404 &&
+      method === "POST" &&
+      urlPath.endsWith("/git/connect") &&
+      details?.errorCode === "ConnectionNotFound"
+    ) {
+      const error = new Error(
+        "Fabric cannot resolve the configured GitHub connection for this service principal. " +
+          "Verify the ID is a ShareableCloud GitHub source-control connection and grant " +
+          "the 'fabric-learning-automation' service principal the 'User' role or higher on it. " +
+          "Personal connections or connections not shared with the caller are unavailable.",
+      );
+      error.retriable = false;
+      throw error;
+    }
+
     const error = new Error(
       `Fabric ${method} ${urlPath} failed (${response.status}): ${text}`,
     );

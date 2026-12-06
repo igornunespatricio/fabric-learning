@@ -341,6 +341,28 @@ test("non-retriable Fabric authentication errors fail immediately with actionabl
   assert.equal(requests, 1);
 });
 
+test("inaccessible GitHub connection reports required service principal access", async () => {
+  await assert.rejects(
+    lifecycle.fabricRequest(
+      "token-not-logged",
+      "POST",
+      "/workspaces/workspace-id/git/connect",
+      {},
+      async () => ({
+        ok: false,
+        status: 404,
+        text: async () =>
+          JSON.stringify({
+            errorCode: "ConnectionNotFound",
+            message: "The specified connection was not found.",
+            isRetriable: false,
+          }),
+      }),
+    ),
+    /ShareableCloud.*fabric-learning-automation.*User/i,
+  );
+});
+
 test("Fabric long-running Git operations poll and return the operation result", async () => {
   const requests = [];
   const result = await lifecycle.fabricRequest(
