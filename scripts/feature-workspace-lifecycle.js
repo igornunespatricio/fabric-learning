@@ -39,17 +39,16 @@ function isSafeCleanupTarget({ workspaceId, ownershipCount }) {
   );
 }
 
-function buildGitConnectRequest({ branch, connectionId }) {
-  if (
-    typeof connectionId !== "string" ||
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-      connectionId,
-    )
-  ) {
+function buildConfiguredGitCredentials(connectionId) {
+  if (!GUID_PATTERN.test(connectionId || "")) {
     throw new Error(
       "Missing or invalid FABRIC_GITHUB_CONNECTION_ID; configure a Fabric GitHub source-control connection and set its ID as a repository secret.",
     );
   }
+  return { source: "ConfiguredConnection", connectionId };
+}
+
+function buildGitConnectRequest({ branch, connectionId }) {
   return {
     gitProviderDetails: {
       gitProviderType: "GitHub",
@@ -58,10 +57,7 @@ function buildGitConnectRequest({ branch, connectionId }) {
       branchName: branch,
       directoryName: "/",
     },
-    myGitCredentials: {
-      source: "ConfiguredConnection",
-      connectionId,
-    },
+    myGitCredentials: buildConfiguredGitCredentials(connectionId),
   };
 }
 
@@ -228,15 +224,25 @@ function isDevelopmentSyncVerified(status, mergeCommitSha) {
   );
 }
 
-async function syncDevelopmentWorkspace(mergeCommitSha) {
+async function syncDevelopmentWorkspace(
+  mergeCommitSha,
+  {
+    connectionId = process.env.FABRIC_GITHUB_CONNECTION_ID,
+    getToken = getFabricToken,
+    request,
+  } = {},
+) {
   if (!/^[0-9a-f]{40}$/i.test(mergeCommitSha || "")) {
     throw new Error("Invalid Development sync merge commit SHA");
   }
-  const token = await getFabricToken();
+  const gitCredentials = buildConfiguredGitCredentials(connectionId);
+  const token = await getToken();
+  const fabricCall =
+    request ||
+    ((method, path, body) => fabricRequest(token, method, path, body));
   const connection = await withRetry(
     () =>
-      fabricRequest(
-        token,
+      fabricCall(
         "GET",
         `/workspaces/${DEVELOPMENT_WORKSPACE_ID}/git/connection`,
       ),
@@ -255,13 +261,19 @@ async function syncDevelopmentWorkspace(mergeCommitSha) {
     );
   }
 
+  await withRetry(
+    () =>
+      fabricCall(
+        "PATCH",
+        `/workspaces/${DEVELOPMENT_WORKSPACE_ID}/git/myGitCredentials`,
+        gitCredentials,
+      ),
+    3,
+  );
+
   let status = await withRetry(
     () =>
-      fabricRequest(
-        token,
-        "GET",
-        `/workspaces/${DEVELOPMENT_WORKSPACE_ID}/git/status`,
-      ),
+      fabricCall("GET", `/workspaces/${DEVELOPMENT_WORKSPACE_ID}/git/status`),
     3,
   );
   const updateRequest = buildDevelopmentSyncRequest({
@@ -269,19 +281,14 @@ async function syncDevelopmentWorkspace(mergeCommitSha) {
     status,
   });
   if (updateRequest) {
-    await fabricRequest(
-      token,
+    await fabricCall(
       "POST",
       `/workspaces/${DEVELOPMENT_WORKSPACE_ID}/git/updateFromGit`,
       updateRequest,
     );
     status = await withRetry(
       () =>
-        fabricRequest(
-          token,
-          "GET",
-          `/workspaces/${DEVELOPMENT_WORKSPACE_ID}/git/status`,
-        ),
+        fabricCall("GET", `/workspaces/${DEVELOPMENT_WORKSPACE_ID}/git/status`),
       3,
     );
   }
@@ -1018,6 +1025,7 @@ module.exports = {
   isQualifyingPullRequest,
   isCleanupEvent,
   isSafeCleanupTarget,
+  buildConfiguredGitCredentials,
   buildGitConnectRequest,
   ensureWorkspaceGroupViewerAccess,
   findOwnedWorkspace,
@@ -1035,5 +1043,6 @@ module.exports = {
   getCleanupManifest,
   buildDevelopmentSyncRequest,
   isDevelopmentSyncVerified,
+  syncDevelopmentWorkspace,
   waitForDevelopmentSync,
 };
