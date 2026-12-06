@@ -61,7 +61,7 @@ function buildGitConnectRequest({ branch, connectionId }) {
   };
 }
 
-async function ensureWorkspaceGroupViewerAccess({
+async function ensureWorkspaceGroupAdminAccess({
   workspaceId,
   groupId,
   token,
@@ -107,27 +107,45 @@ async function ensureWorkspaceGroupViewerAccess({
   if (existing.length > 1) {
     throw new Error(`Multiple workspace role assignments found for group ${groupId}`);
   }
-  if (existing.length === 0) {
+  const existingAssignment = existing[0];
+  if (!existingAssignment) {
     await fabricCall("POST", basePath, {
       principal: { id: groupId, type: "Group" },
-      role: "Viewer",
+      role: "Admin",
+    });
+  } else if (existingAssignment.role !== "Admin") {
+    if (typeof existingAssignment.id !== "string" || !existingAssignment.id) {
+      throw new Error(
+        `Workspace role assignment for group ${groupId} has no ID; cannot elevate it to Admin`,
+      );
+    }
+    await fabricCall(
+      "DELETE",
+      `${basePath}/${encodeURIComponent(existingAssignment.id)}`,
+    );
+    await fabricCall("POST", basePath, {
+      principal: { id: groupId, type: "Group" },
+      role: "Admin",
     });
   }
 
   const verifiedAssignments = await readAssignments();
+  const verified = verifiedAssignments.filter(
+    (assignment) => assignment.principal?.id === groupId,
+  );
   if (
-    !verifiedAssignments.some(
-      (assignment) =>
-        assignment.principal?.id === groupId &&
-        assignment.principal?.type === "Group",
-    )
+    verified.length !== 1 ||
+    verified[0].principal?.type !== "Group" ||
+    verified[0].role !== "Admin"
   ) {
-    throw new Error(`Workspace Viewer access was not recorded for group ${groupId}`);
+    throw new Error(
+      `Workspace Admin access was not recorded for group ${groupId}`,
+    );
   }
 }
 
 async function grantWorkflowWorkspaceAccess(token, workspaceId) {
-  await ensureWorkspaceGroupViewerAccess({
+  await ensureWorkspaceGroupAdminAccess({
     token,
     workspaceId,
     groupId: process.env.FABRIC_FEATURE_WORKSPACE_REVIEWERS_GROUP_ID,
@@ -1219,7 +1237,7 @@ module.exports = {
   isSafeCleanupTarget,
   buildConfiguredGitCredentials,
   buildGitConnectRequest,
-  ensureWorkspaceGroupViewerAccess,
+  ensureWorkspaceGroupAdminAccess,
   findOwnedWorkspace,
   canRecoverMergedWorkspace,
   resolveGitSyncHashes,
