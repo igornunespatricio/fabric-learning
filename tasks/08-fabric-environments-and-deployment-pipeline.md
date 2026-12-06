@@ -1,4 +1,4 @@
-# Task 06: Fabric environments and deployment pipeline
+# Task 08: Fabric environments and deployment pipeline
 
 ## Goal
 
@@ -6,12 +6,13 @@ Create the three isolated Fabric environments and a native deployment pipeline f
 
 ## Dependencies
 
-- Task 05: the Lakehouse, model, and report definitions are ready.
+- Task 04: the Dev workspace is connected to `development`.
+- Task 07: the Lakehouse, model, and report definitions are ready.
 - Task 01: the `development` branch is the protected integration branch.
 
 ## Scope
 
-- Create one workspace per stage.
+- Reuse the Dev workspace established in Task 04; create the Test and Prod workspaces.
 - Connect only Dev to the repository's `development` branch.
 - Create one native Fabric deployment pipeline with three ordered stages and assign the workspaces.
 - Keep Test and Prod unconnected to Git.
@@ -20,14 +21,14 @@ Create the three isolated Fabric environments and a native deployment pipeline f
 ## Steps
 
 1. Confirm capacity availability, workspace naming, tenant settings, and the user's workspace/pipeline permissions.
-2. Create Dev, Test, and Prod workspaces, using consistent names and the appropriate capacity.
-3. Connect Dev to the correct repository branch/directory and verify the initial Git state.
-4. Create the pipeline and assign the three corresponding workspaces.
+2. Verify the Dev workspace from Task 04 is connected to the expected repository branch/directory.
+3. Create Test and Prod workspaces, using consistent names and the appropriate capacity.
+4. Create the pipeline and assign Dev, Test, and Prod to the corresponding stages.
 5. Verify stage order and assignments in the Fabric UI.
 
 ## Acceptance criteria
 
-- Three distinct stage workspaces exist with the intended names and capacity assignment.
+- The existing Dev workspace and new Test/Prod workspaces have the intended names and capacity assignment.
 - Dev is Git-connected to `development`; Test and Prod are not Git-connected.
 - The native pipeline has Development, Test, and Production in the correct order, each assigned to its corresponding workspace.
 - No content is promoted until the user requests the relevant later task.
@@ -40,6 +41,6 @@ Inspect the pipeline stages and workspace Git state in Fabric. Record workspace 
 
 Workspace creation and capacity use can incur cost. Confirm capacity and obtain explicit authorization before provisioning resources. The user must have required Fabric workspace and pipeline roles.
 
-## Commit gate
+## Commit and PR
 
-This task may produce no source changes. Report the resulting state and any cost/permission caveats; do not commit unrelated changes.
+This task may produce no source changes. For any task-scoped documentation or automation changes, follow root `AGENTS.md` and open a PR after validation. Do not commit unrelated changes or deploy content.

@@ -1,57 +1,68 @@
-# Fabric learning CI/CD and deployment plan
+# Fabric CI/CD learning plan
 
 ## Goal and recommendation
 
-Build a learning-sized Fabric delivery workflow for the Microsoft Certified: Fabric Data Engineer Associate course: a Lakehouse with sample tables, a Direct Lake semantic model, and a Power BI report. Use GitHub for collaboration and CI, isolated Fabric branch workspaces for feature testing, and one native Fabric deployment pipeline for Dev → Test → Prod.
+Build a learning-sized Fabric delivery workflow with a Lakehouse, deterministic sample tables, a Direct Lake semantic model, and a Power BI report. Use GitHub for collaboration and CI, an isolated Fabric workspace per feature branch, and one native Fabric deployment pipeline for Dev → Test → Prod.
 
-Use **Microsoft’s Option 3 for release deployment**, combined with Fabric’s **branch-workspace development** flow for feature isolation. Keep `development` as the sole long-lived branch and default branch. Protect it so changes reach it only through pull requests (PRs). Do not maintain a `main` or per-stage Test/Prod branch. Use GitHub Actions for fast PR checks and feature-workspace lifecycle automation; initially promote Dev → Test → Prod through the Fabric deployment pipeline UI so the Fabric-native behavior remains visible while learning. Automate promotion with Fabric APIs only as a later step.
+Use Microsoft's Option 3 for release deployment and Fabric branch workspaces for feature isolation. Keep `development` as the sole long-lived branch and default branch. The user reviews and merges PRs; GitHub Actions cleans up only the feature workspace and remote feature branch after the PR closes or merges.
 
-## Current state
+## Target feature flow
 
-- The repository contains a `LabLakehouse` scaffold and Git metadata.
-- Local and remote branches include `development` and `main`; GitHub currently points its default branch at `main`.
-- There are no GitHub Actions workflows, data tables, semantic model, report, or Fabric workspaces/pipeline represented in the repository.
-- This design is decomposed into individually requestable work in [`tasks/README.md`](../tasks/README.md); the task files are a roadmap, not a claim that implementation is complete.
+When the user requests implementation of a task/file:
 
-## Target flow
+1. Create a task-scoped `feature/<name>` branch from `development` and push its initial branch ref.
+2. The feature-workspace workflow creates/connects the isolated Fabric workspace for that branch. Verify the workspace/branch mapping before using it.
+3. Use TDD: define contracts, write tests first, confirm they fail, implement, and rerun focused and CI checks.
+4. Commit/push the validated feature changes and open or update a PR to `development`.
+5. The user reviews and merges the PR. A review approval alone does not trigger cleanup.
+6. When the PR is merged or otherwise closed, clean up only the workspace recorded as owned by that PR and its remote feature branch. Preserve any dirty local branch/worktree.
 
-`feature/<name>` + isolated Fabric feature workspace → PR into protected `development` → update shared Dev workspace → native deployment pipeline Dev → Test → Prod.
+Do not use the feature workspace for shared Dev/Test/Prod data. Do not merge automatically. A workspace identity or ownership ambiguity is a hard stop, not a reason to guess.
 
-On PR open, an Action should provision a feature workspace connected to the feature branch; run unit tests and Fabric integration checks; then delete only that workflow-created workspace when the PR is merged or closed. The selected lifecycle is automatic creation and cleanup. The development branch remains the integration line; only Dev/Test/Prod are stages in the native release pipeline.
+## Current repository and Fabric state
+
+- The repository contains a `LabLakehouse` scaffold and a GitHub Actions metadata smoke-test workflow; later task PRs extend its contract checks.
+- `development` is the intended protected integration branch; `main` has been retired.
+- Fabric workspace/capacity and branch-workspace API availability must be discovered and verified by Task 04; do not assume a workspace ID or capacity.
+- The task backlog is an implementation roadmap, not evidence that Fabric operations have already been performed.
 
 ## Recommended implementation order
 
-The ordered, independently requestable tasks are indexed in [`tasks/README.md`](../tasks/README.md); the numeric prefixes now match execution order.
+The numeric prefixes and links in [`tasks/README.md`](../tasks/README.md) match this execution order:
 
-1. **Bootstrap repository governance (Task 01).** Make `development` the default and require PRs; protect it from force pushes/deletion. Do not require a status check that has not been created. Keep `main` temporarily as a rollback branch.
-2. **Bootstrap CI (Task 02).** Add a minimal test harness and GitHub Actions PR check for the current Lakehouse scaffold metadata. Once the check passes, require it for PRs to `development`.
-3. **Retire `main` (Task 03).** After CI is green, verify all needed commits and repository references, then delete `main` with explicit approval. Keep the repository history.
-4. **Build the Lakehouse with TDD (Task 04).** Write schema and data-quality assertions first, confirm they fail before implementation, then add deterministic sample data and transformations until tests pass.
-5. **Build the Direct Lake model and report with TDD (Task 05).** Define model relationships, measure expectations, and report binding/smoke checks before authoring the model/report; validate against the Lakehouse fixture.
-6. **Set up Fabric environments (Task 06).** Create Dev, Test, and Prod workspaces with required capacity/permissions. Connect only Dev to the repository's `development` branch. Create a native three-stage deployment pipeline and assign the corresponding workspaces.
-7. **Add feature workspaces and integration CI (Tasks 07–09).** Validate the branch-workspace path, automate PR workspace create/cleanup, then test Lakehouse data and model/report binding in isolated feature workspaces.
-8. **Sync and release (Tasks 10–12).** After PR merge, update Dev, deploy Dev → Test, validate in Test, then obtain approval before Test → Prod. Each environment loads/refreshes its own Lakehouse data because deployment moves item definitions, not table data.
-9. **Automate release promotion optionally (Task 13).** Once the UI flow is understood, optionally orchestrate native deployment-pipeline API calls from GitHub Actions with Test validation and a protected Production approval.
-10. **Document results (Task 14).** Record branch/workspace lifecycle, test evidence, deployment history, binding behavior, stage-specific configuration, and limitations encountered.
+1. **Task 01 — Development branch policy.** Keep `development` default and protected; retain `main` temporarily until CI and history checks pass.
+2. **Task 02 — Unit-test CI.** Establish the small metadata/contract test and required PR check.
+3. **Task 03 — Retire `main`.** Verify history/references and remove it only with explicit approval.
+4. **Task 04 — Feature-workspace provisioning proof.** Establish/verify the connected Dev base workspace and validate Fabric Branch out or the supported API/fallback.
+5. **Task 05 — Feature-workspace lifecycle automation.** Provision one feature workspace for each qualifying branch and clean up the owned workspace/remote branch after PR close/merge.
+6. **Task 06 — Lakehouse data foundation.** Build deterministic sample data and transformations with contract tests written first.
+7. **Task 07 — Direct Lake model and report.** Define expected relationships/measures/report binding before authoring, then validate.
+8. **Task 08 — Fabric environments and deployment pipeline.** Reuse Dev; create Test/Prod and the native three-stage deployment pipeline.
+9. **Task 09 — Feature-workspace integration tests.** Verify Lakehouse/model/report behavior in the isolated PR workspace.
+10. **Task 10 — Sync Dev after merge.** Update the shared Dev workspace from the approved `development` merge.
+11. **Task 11 — Deploy and validate Test.** Use the native pipeline UI and stage-specific data.
+12. **Task 12 — Approve and deploy Production.** Obtain explicit production deployment approval and validate.
+13. **Task 13 — Automate release promotion (optional).** Orchestrate the native pipeline only after the manual process is understood.
+14. **Task 14 — Document the learning workflow.** Record tested procedures and limitations.
+
+Task 13 is optional; defer it until Tasks 01–12 work manually.
 
 ## Test responsibilities
 
-- **Unit tests (GitHub Actions, no Fabric capacity required):** Python transformation/business rules against small fixtures, schema and data-quality logic, and static checks of repository item definitions. Keep notebook orchestration separate from pure logic where practical so it can be tested locally.
-- **Integration tests (feature workspace per PR):** Verify the deployed workspace content and dependencies, load a small fixture dataset, check Lakehouse results, and smoke-test the Direct Lake semantic model/report integration. These tests use Fabric resources and can incur capacity/runtime costs.
-- **Release validation (Test workspace):** Repeat essential end-to-end data/model/report checks on the content promoted through the native deployment pipeline before approving Prod.
+- **Unit tests (GitHub Actions, no Fabric capacity):** deterministic fixtures, transformation/business rules, schema/data-quality contracts, and static item/workflow checks. Keep pure logic separable from Fabric orchestration.
+- **Feature-workspace integration tests:** verify workspace items and bindings, load a small fixture dataset, check Lakehouse results, and run supported semantic-model smoke queries. These checks use Fabric resources and may incur capacity/runtime costs.
+- **Release validation:** rerun essential end-to-end checks in Test before user approval for Test → Prod.
+- Follow TDD for code and automation: test first, confirm red, implement, then verify green. For Fabric-only behavior, test local decision logic and record the authorized non-production live check separately.
 
-## Important constraints and safeguards
+## Safety and implementation constraints
 
-- Fabric deployment pipelines move supported item definitions, not Lakehouse table data; each feature/Test/Prod workspace must load or refresh data separately.
-- Fabric’s Create Workspace Relation API for reproducing branch-out relationships is currently Preview. Validate its availability and tenant suitability before relying on it; if it is unsuitable, use Fabric’s UI Branch out for the first iteration and keep Actions for CI/test orchestration until automation is supported.
-- GitHub Actions calling Fabric APIs needs an identity authorized in the Fabric tenant and workspaces. Service-principal API use may require a Fabric admin setting; Fabric GitHub connections for service-principal flows require configured credentials. Use federated/short-lived credentials where supported and least privilege; never commit secrets.
-- Feature workspaces require capacity and workspace-admin permissions, and may accumulate cost. Restrict creation to PRs targeting `development`, use deterministic ownership/labels, and clean up only identified ephemeral workspaces.
-- Apply branch protection only after CI checks exist or initially require PRs without selecting unavailable required checks. Keep deployment to Prod separately approval-gated.
-- Require PRs before CI exists, but do not select a nonexistent check as required. Once Task 02 passes, make its stable check required.
-- Keep `main` temporarily as a rollback after switching the default to `development`; retire it in Task 03 only after CI passes and its commits/references are accounted for.
-- With `development` protected as PR-only, commit on feature branches and merge by PR; do not commit directly to `development`.
-- Use test-first acceptance criteria for Lakehouse data transformations and the semantic model/report; the initial CI bootstrap only validates the existing scaffold.
-- This is a learning plan, not a full production security, governance, resilience, or multi-developer operating model.
+- Fabric deployment pipelines move supported item definitions, not Lakehouse table data; each feature/Test/Prod workspace needs its own load or refresh.
+- Revalidate the Preview Create Workspace Relation API in Task 04. Use Fabric UI Branch out as the fallback when the API or tenant configuration is unsuitable.
+- GitHub Actions needs a least-privilege identity authorized in Fabric and configured GitHub credentials. Never commit secrets; do not use privileged `pull_request_target` to execute untrusted PR code.
+- Use an auditable PR/branch-to-workspace mapping, idempotent provisioning, ownership verification, and visible cleanup failures. Never delete an ambiguous or shared workspace.
+- User approval/merge controls PR integration. Resource cleanup happens on PR close/merge, not on review approval alone. Production deployment remains separately approval-gated.
+- Keep commits on feature branches; after validation, commit/push and open the task PR without a separate commit-approval prompt. Do not merge without the user's direction.
+- Preserve unrelated dirty work in its own worktree. Never stash, overwrite, commit, or push held task changes as part of another request.
 
 ## References
 
@@ -63,11 +74,4 @@ The ordered, independently requestable tasks are indexed in [`tasks/README.md`](
 
 ## Scope boundary
 
-This file and the task backlog record the proposed implementation. Creating these documents does not itself change GitHub branch settings, delete branches, provision Fabric workspaces, create Actions workflows, or deploy Fabric content.
-
-## Task execution agreement
-
-- The learner requests one numbered task at a time; later tasks do not start automatically.
-- For each requested task, implement and validate it, present the diff and results, then wait for explicit approval before creating a task-scoped commit.
-- Obtain task-specific approval before destructive GitHub operations or material Fabric workspace/capacity changes.
-- Add the required Copilot co-author trailer to commits unless the user asks otherwise.
+This plan and the backlog describe the desired implementation; they do not themselves create workspaces, Actions workflows, or deployment stages. Execute one requested task at a time and verify external changes in Fabric/GitHub before reporting success.
