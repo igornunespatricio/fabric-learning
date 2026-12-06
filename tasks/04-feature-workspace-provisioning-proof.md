@@ -38,6 +38,23 @@ Establish the connected Dev workspace and prove a safe, repeatable way to create
 
 Confirm the feature branch and workspace are connected and related as expected. Verify that cleanup targets only the proof PR's workspace and occurs after PR close/merge.
 
+## Provisioning proof status
+
+The repository-side evidence contract and live-access blocker are recorded in
+[`04-feature-workspace-provisioning-proof.evidence.json`](04-feature-workspace-provisioning-proof.evidence.json).
+
+The Azure service principal `fabric-learning-automation` was created and assigned the
+`Fabric Administrator` directory role. The client credentials are stored only as
+GitHub repository secrets and are not committed to this repository.
+
+The live base-workspace proof is complete: the service principal can access the
+exact Development workspace, and Fabric reports a GitHub connection to
+`igornunespatricio/fabric-learning` on `development` with an initialized sync.
+
+The isolated feature-workspace and workspace-relation proof remain blocked until
+explicit authorization is given to create Fabric objects. No feature, Test, or
+Production workspace or deployment-pipeline state was changed.
+
 ## Risks and access
 
 The workspace-relation API is Preview and may change or be unavailable. Workspace creation/deletion consumes capacity and needs workspace-admin permissions. Do not modify shared Dev settings beyond this task's approved scope.

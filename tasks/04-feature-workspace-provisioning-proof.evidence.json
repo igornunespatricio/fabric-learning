@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "status": "partial",
+  "repository": "igornunespatricio/fabric-learning",
+  "sourceWorkspaceId": "654c80bb-240e-4851-959b-3568263eacf7",
+  "sourceWorkspaceName": "Development",
+  "sourceBranch": "development",
+  "proofWorkspaceId": null,
+  "proofWorkspaceName": null,
+  "proofBranch": "feature/provisioning-proof",
+  "capacityId": "6eb98880-abd5-4dba-98cc-a6529df5951b",
+  "capacityName": "Trial-20261202T143410Z-vb4MvJshYEugoHU1F-nNhw",
+  "tenantId": "eade29a1-4124-4878-b1fc-1da2776269da",
+  "tenantDomain": "igornunespatriciogmail.onmicrosoft.com",
+  "identity": {
+    "type": "user",
+    "email": "igornunespatricio@gmail.com",
+    "subscriptionId": "d348b627-a9f0-4fec-948c-38bc8693fecb",
+    "fabricTokenAvailable": true
+  },
+  "servicePrincipal": {
+    "created": true,
+    "displayName": "fabric-learning-automation",
+    "applicationId": "20878c55-3a2e-4491-9dd2-447eed4ae835",
+    "objectId": "24c61091-05ec-47f6-a5c1-dde45846732d",
+    "tenantId": "eade29a1-4124-4878-b1fc-1da2776269da",
+    "fabricAdministratorDirectoryRole": {
+      "roleId": "c53d1fb8-c007-4679-ad5f-307836100e1a",
+      "displayName": "Fabric Administrator",
+      "verified": true
+    },
+    "githubRepositorySecrets": [
+      "AZURE_TENANT_ID",
+      "AZURE_CLIENT_ID",
+      "AZURE_CLIENT_SECRET",
+      "FABRIC_CAPACITY_ID"
+    ],
+    "fabricWorkspaceDiscovery": "Development workspace verified and accessible",
+    "workspaceRole": "Admin",
+    "gitConnection": {
+      "state": "ConnectedAndInitialized",
+      "gitProviderType": "GitHub",
+      "ownerName": "igornunespatricio",
+      "repositoryName": "fabric-learning",
+      "branchName": "development",
+      "directoryName": "/",
+      "head": "7367911795e837303548bb961b034457b520fa0a"
+    },
+    "secretValuesCommitted": false
+  },
+  "gitProvider": "GitHub",
+  "gitConnectionId": null,
+  "provisioningMethod": "blocked",
+  "apiPreviewStatus": "Create Workspace Relation is Preview; Git Connect and Update From Git are generally available, but Update From Git deployment-plan support is Beta",
+  "uiFallbackTested": false,
+  "goNoGoDecision": "PARTIAL-GO: the existing Development workspace and Git connection are verified; isolated feature-workspace creation and workspace-relation proof remain blocked until explicit creation authorization is given",
+  "cleanupProofOwned": false,
+  "testProdUnaffected": true,
+  "blockers": [
+    "No explicit authorization was given to create a feature workspace.",
+    "No proof workspace exists, so workspace-relation API behavior and UI Branch out have not been exercised.",
+    "A configured GitHub connection credential for automation may still need validation before workspace provisioning.",
+    "No proof workspace exists to associate or clean up."
+  ],
+  "liveValidation": {
+    "azureCliTenantMatched": true,
+    "fabricApiTokenAvailable": true,
+    "visibleFabricWorkspaces": [
+      {
+        "id": "654c80bb-240e-4851-959b-3568263eacf7",
+        "displayName": "Development",
+        "type": "Workspace",
+        "capacityId": "6eb98880-abd5-4dba-98cc-a6529df5951b"
+      },
+      {
+        "id": "cb5d9e4e-f150-43d8-9c4a-12312afad91d",
+        "displayName": "My workspace",
+        "type": "Personal",
+        "capacityId": null
+      }
+    ],
+    "developmentWorkspaceVerified": true,
+    "gitConnectionVerified": true,
+    "proofWorkspaceCreated": false,
+    "proofWorkspaceRelated": false,
+    "testOrProdWorkspaceModified": false
+  },
+  "requirementsRecorded": {
+    "gitConnect": "Admin workspace role; configured GitHub credentials; service principals and managed identities require ConfiguredConnection.",
+    "initializeConnection": "Admin workspace role; caller Git credentials configured; supports long-running operations.",
+    "updateFromGit": "Contributor or higher; caller Git credentials configured; supports long-running operations.",
+    "workspaceRelation": "Admin role on branch workspace and Contributor or higher on base workspace; Preview API; supports users, service principals, and managed identities.",
+    "uiFallback": "Use Fabric UI Branch out from the connected Development workspace; verify exact source/proof branch and workspace mapping."
+  },
+  "documentation": [
+    "https://learn.microsoft.com/en-us/fabric/cicd/git-integration/branched-workspace",
+    "https://learn.microsoft.com/en-us/fabric/cicd/git-integration/git-automation",
+    "https://learn.microsoft.com/en-us/rest/api/fabric/core/git/connect",
+    "https://learn.microsoft.com/en-us/rest/api/fabric/core/git/initialize-connection",
+    "https://learn.microsoft.com/en-us/rest/api/fabric/core/git/update-from-git",
+    "https://learn.microsoft.com/en-us/rest/api/fabric/core/git/create-workspace-relation",
+    "https://learn.microsoft.com/en-us/rest/api/fabric/core/git/get-connection"
+  ],
+  "cleanup": {
+    "target": "feature/provisioning-proof proof workspace, if any",
+    "status": "not-applicable",
+    "prAssociation": "not-performed",
+    "proofCleanupAfterPrCloseOrMerge": true
+  }
+}
