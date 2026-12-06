@@ -56,12 +56,12 @@ test("PR association requires same-repository feature head and development base"
   );
 });
 
-test("workspace access grants and verifies Viewer for the configured security group", async () => {
+test("workspace access grants and verifies Admin for the configured security group", async () => {
   const groupId = "22222222-2222-2222-2222-222222222222";
   const calls = [];
   const assignments = [];
 
-  await lifecycle.ensureWorkspaceGroupViewerAccess({
+  await lifecycle.ensureWorkspaceGroupAdminAccess({
     workspaceId: "workspace-id",
     groupId,
     request: async (method, path, body) => {
@@ -69,10 +69,7 @@ test("workspace access grants and verifies Viewer for the configured security gr
       if (method === "GET") {
         return { value: assignments };
       }
-      assignments.push({
-        principal: body.principal,
-        role: body.role,
-      });
+      assignments.push({ id: "assignment-id", principal: body.principal, role: body.role });
       return { id: "assignment-id" };
     },
   });
@@ -84,16 +81,113 @@ test("workspace access grants and verifies Viewer for the configured security gr
       path: "/workspaces/workspace-id/roleAssignments",
       body: {
         principal: { id: groupId, type: "Group" },
-        role: "Viewer",
+        role: "Admin",
       },
     },
     { method: "GET", path: "/workspaces/workspace-id/roleAssignments", body: undefined },
   ]);
 });
 
+test("workspace access elevates an existing assignment to Admin", async () => {
+  const groupId = "22222222-2222-2222-2222-222222222222";
+  const calls = [];
+  const assignments = [
+    {
+      id: "assignment-id",
+      principal: { id: groupId, type: "Group" },
+      role: "Viewer",
+    },
+  ];
+
+  await lifecycle.ensureWorkspaceGroupAdminAccess({
+    workspaceId: "workspace-id",
+    groupId,
+    request: async (method, path, body) => {
+      calls.push({ method, path, body });
+      if (method === "GET") return { value: assignments };
+      if (method === "DELETE") {
+        assignments.splice(0, 1);
+        return {};
+      }
+      assignments.push({
+        id: "admin-assignment-id",
+        principal: body.principal,
+        role: body.role,
+      });
+      return { id: "admin-assignment-id" };
+    },
+  });
+
+  assert.deepEqual(calls, [
+    { method: "GET", path: "/workspaces/workspace-id/roleAssignments", body: undefined },
+    {
+      method: "DELETE",
+      path: "/workspaces/workspace-id/roleAssignments/assignment-id",
+      body: undefined,
+    },
+    {
+      method: "POST",
+      path: "/workspaces/workspace-id/roleAssignments",
+      body: {
+        principal: { id: groupId, type: "Group" },
+        role: "Admin",
+      },
+    },
+    { method: "GET", path: "/workspaces/workspace-id/roleAssignments", body: undefined },
+  ]);
+});
+
+test("workspace access leaves an existing Admin assignment unchanged", async () => {
+  const groupId = "22222222-2222-2222-2222-222222222222";
+  const calls = [];
+
+  await lifecycle.ensureWorkspaceGroupAdminAccess({
+    workspaceId: "workspace-id",
+    groupId,
+    request: async (method, path) => {
+      calls.push({ method, path });
+      return {
+        value: [{
+          id: "assignment-id",
+          principal: { id: groupId, type: "Group" },
+          role: "Admin",
+        }],
+      };
+    },
+  });
+
+  assert.deepEqual(calls, [
+    { method: "GET", path: "/workspaces/workspace-id/roleAssignments" },
+    { method: "GET", path: "/workspaces/workspace-id/roleAssignments" },
+  ]);
+});
+
+test("workspace access refuses to replace an assignment without an ID", async () => {
+  const groupId = "22222222-2222-2222-2222-222222222222";
+
+  await assert.rejects(
+    lifecycle.ensureWorkspaceGroupAdminAccess({
+      workspaceId: "workspace-id",
+      groupId,
+      request: async (method) => {
+        if (method === "GET") {
+          return {
+            value: [{
+              principal: { id: groupId, type: "Group" },
+              role: "Viewer",
+            }],
+          };
+        }
+        throw new Error("must not mutate an unidentified assignment");
+      },
+    }),
+    /has no ID; cannot elevate it to Admin/,
+  );
+});
+
 test("workspace group access rejects an invalid configured group ID", async () => {
   await assert.rejects(
-    lifecycle.ensureWorkspaceGroupViewerAccess({
+    lifecycle.ensureWorkspaceGroupAdminAccess({
       workspaceId: "workspace-id",
       groupId: "not-a-guid",
       request: async () => {
