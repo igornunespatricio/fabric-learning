@@ -79,6 +79,7 @@ async function withRetry(operation, attempts = 3, delayMs = 1000) {
       return await operation();
     } catch (error) {
       lastError = error;
+      if (error.retriable === false) throw error;
       if (attempt < attempts) {
         await new Promise((resolve) => setTimeout(resolve, delayMs));
       }
@@ -158,8 +159,8 @@ function writeManifest(branch, manifest) {
   return file;
 }
 
-async function fabricRequest(token, method, urlPath, body) {
-  const response = await fetch(`https://api.fabric.microsoft.com/v1${urlPath}`, {
+async function fabricRequest(token, method, urlPath, body, fetchImpl = fetch) {
+  const response = await fetchImpl(`https://api.fabric.microsoft.com/v1${urlPath}`, {
     method,
     headers: {
       Authorization: `Bearer ${token}`,
@@ -169,7 +170,33 @@ async function fabricRequest(token, method, urlPath, body) {
   });
   const text = await response.text();
   if (!response.ok) {
-    throw new Error(`Fabric ${method} ${urlPath} failed (${response.status}): ${text}`);
+    let details = null;
+    try {
+      details = JSON.parse(text);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+
+    if (response.status === 401) {
+      const requestId = details?.requestId ? ` Request ID: ${details.requestId}.` : "";
+      const message =
+        `Fabric rejected the app-only token for ${method} ${urlPath} (401). ` +
+        "Verify the AZURE_TENANT_ID/client credentials and Fabric API token audience. " +
+        "In Fabric tenant settings, allow this service principal's security group under " +
+        "'Service principals can create workspaces, connections, and deployment pipelines'; " +
+        "for Git operations, also allow it under 'Service principals can call Fabric public APIs'. " +
+        "Confirm the service principal has Contributor or Admin access to the target capacity." +
+        requestId;
+      const error = new Error(message);
+      error.retriable = false;
+      throw error;
+    }
+
+    const error = new Error(
+      `Fabric ${method} ${urlPath} failed (${response.status}): ${text}`,
+    );
+    if (details?.isRetriable === false) error.retriable = false;
+    throw error;
   }
   return text ? JSON.parse(text) : null;
 }
@@ -487,6 +514,7 @@ module.exports = {
   withRetry,
   provisionWithIdempotency,
   associatePullRequest,
+  fabricRequest,
   provisionFeatureWorkspace,
   deleteFeatureWorkspace,
   readManifest,

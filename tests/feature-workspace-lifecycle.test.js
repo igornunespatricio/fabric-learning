@@ -229,6 +229,36 @@ test("PR association refuses manifests belonging to another branch or repository
   );
 });
 
+test("non-retriable Fabric authentication errors fail immediately with actionable guidance", async () => {
+  let requests = 0;
+  const request = () => {
+    requests += 1;
+    return lifecycle.fabricRequest(
+      "token-not-logged",
+      "POST",
+      "/workspaces",
+      {},
+      async () => ({
+        ok: false,
+        status: 401,
+        text: async () =>
+          JSON.stringify({
+            requestId: "request-123",
+            errorCode: "Unauthorized",
+            message: "The caller is not authenticated to access this resource",
+            isRetriable: false,
+          }),
+      }),
+    );
+  };
+
+  await assert.rejects(
+    lifecycle.withRetry(request, 3, 0),
+    /Service principals can create workspaces.*request-123/i,
+  );
+  assert.equal(requests, 1);
+});
+
 test("lifecycle workflow uses trusted push/PR/delete events and least-privilege permissions", () => {
   const fs = require("node:fs");
   const path = require("node:path");
