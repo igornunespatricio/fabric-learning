@@ -40,7 +40,7 @@ Exercise successful and failed sync paths in an approved non-production setup. C
 
 ## Risks and access
 
-Requires workspace contributor/admin permissions and Fabric Git credentials. API identity support differs by item type; if the API path is unavailable, retain the UI fallback and do not signal cleanup until a successful sync is verified.
+Requires workspace contributor/admin permissions and Fabric Git credentials. The automation configures the Development workspace to use the repository's `FABRIC_GITHUB_CONNECTION_ID` as its `ConfiguredConnection`; that connection must be shared with the workflow service principal. This is necessary because app-only Git API calls cannot use interactive Git credentials. API identity support differs by item type; if the API path is unavailable, retain the UI fallback and do not signal cleanup until a successful sync is verified.
 
 ## Commit and PR
 

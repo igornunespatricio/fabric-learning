@@ -504,6 +504,92 @@ test("Development sync verification requires exact heads and no remaining change
   );
 });
 
+test("Development sync configures the shared Git connection before reading status", async () => {
+  const connectionId = "22222222-2222-2222-2222-222222222222";
+  const mergeCommitSha = "a".repeat(40);
+  const calls = [];
+  let statusReads = 0;
+
+  await lifecycle.syncDevelopmentWorkspace(mergeCommitSha, {
+    connectionId,
+    getToken: async () => "fabric-token",
+    request: async (method, path, body) => {
+      calls.push({ method, path, body });
+      if (path.endsWith("/git/connection")) {
+        return {
+          gitConnectionState: "ConnectedAndInitialized",
+          gitProviderDetails: {
+            gitProviderType: "GitHub",
+            ownerName: "igornunespatricio",
+            repositoryName: "fabric-learning",
+            branchName: "development",
+          },
+        };
+      }
+      if (path.endsWith("/git/myGitCredentials")) return null;
+      if (path.endsWith("/git/status")) {
+        statusReads += 1;
+        return statusReads === 1
+          ? {
+              workspaceHead: "b".repeat(40),
+              remoteCommitHash: mergeCommitSha,
+              changes: [
+                {
+                  workspaceChange: "None",
+                  remoteChange: "Modified",
+                  conflictType: "None",
+                },
+              ],
+            }
+          : {
+              workspaceHead: mergeCommitSha,
+              remoteCommitHash: mergeCommitSha,
+              changes: [],
+            };
+      }
+      if (path.endsWith("/git/updateFromGit")) {
+        assert.deepEqual(body, {
+          workspaceHead: "b".repeat(40),
+          remoteCommitHash: mergeCommitSha,
+          options: { allowOverrideItems: true },
+        });
+        return null;
+      }
+      assert.fail(`Unexpected Fabric request: ${method} ${path}`);
+    },
+  });
+
+  assert.deepEqual(
+    calls.map(({ method, path }) => ({ method, path })),
+    [
+      {
+        method: "GET",
+        path: "/workspaces/654c80bb-240e-4851-959b-3568263eacf7/git/connection",
+      },
+      {
+        method: "PATCH",
+        path: "/workspaces/654c80bb-240e-4851-959b-3568263eacf7/git/myGitCredentials",
+      },
+      {
+        method: "GET",
+        path: "/workspaces/654c80bb-240e-4851-959b-3568263eacf7/git/status",
+      },
+      {
+        method: "POST",
+        path: "/workspaces/654c80bb-240e-4851-959b-3568263eacf7/git/updateFromGit",
+      },
+      {
+        method: "GET",
+        path: "/workspaces/654c80bb-240e-4851-959b-3568263eacf7/git/status",
+      },
+    ],
+  );
+  assert.deepEqual(calls[1].body, {
+    source: "ConfiguredConnection",
+    connectionId,
+  });
+});
+
 test("PR association provisions and records a missing ownership manifest", async () => {
   const writes = [];
   const result = await lifecycle.associatePullRequest({
@@ -755,6 +841,7 @@ test("Development sync workflow runs on development pushes and reports the exact
   assert.match(workflow, /branches:\s*\n\s+- development/);
   assert.match(workflow, /sync-development "\$MERGE_COMMIT_SHA"/);
   assert.match(workflow, /github\.sha/);
+  assert.match(workflow, /FABRIC_GITHUB_CONNECTION_ID: \$\{\{ secrets\.FABRIC_GITHUB_CONNECTION_ID \}\}/);
   assert.match(workflow, /GITHUB_STEP_SUMMARY/);
   assert.doesNotMatch(workflow, /PreferWorkspace|conflictResolutionPolicy/);
 });
