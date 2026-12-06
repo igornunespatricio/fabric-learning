@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "repository": "igornunespatricio/fabric-learning",
+  "branch": "feature/05-feature-workspace-lifecycle-automation",
+  "workspaceId": "c8ed09c0-2275-42f4-a9c6-960efbdc3570",
+  "workspaceName": "Feature - feature-05-feature-workspace-lifecycle-automation",
+  "capacityId": "6eb98880-abd5-4dba-98cc-a6529df5951b",
+  "sourceWorkspaceId": "654c80bb-240e-4851-959b-3568263eacf7",
+  "status": "connected",
+  "prNumber": 5,
+  "gitConnectionId": "5e2000dc-e002-4217-99fb-d647083db3a2",
+  "gitConnectionState": "ConnectedAndInitialized"
+}
