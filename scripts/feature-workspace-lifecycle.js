@@ -111,19 +111,25 @@ async function ensureWorkspaceViewerAccess({
     ((method, path, body) =>
       fabricRequest(token, method, path, body, fetchImpl));
   const basePath = `/workspaces/${workspaceId}/roleAssignments`;
-  const assignments = [];
-  let continuationToken;
-  do {
-    const query = continuationToken
-      ? `?continuationToken=${encodeURIComponent(continuationToken)}`
-      : "";
-    const page = await fabricCall("GET", `${basePath}${query}`);
-    if (!Array.isArray(page?.value)) {
-      throw new Error(`Fabric returned an invalid role assignment list for ${workspaceId}`);
-    }
-    assignments.push(...page.value);
-    continuationToken = page.continuationToken;
-  } while (continuationToken);
+  const readAssignments = async () => {
+    const assignments = [];
+    let continuationToken;
+    do {
+      const query = continuationToken
+        ? `?continuationToken=${encodeURIComponent(continuationToken)}`
+        : "";
+      const page = await fabricCall("GET", `${basePath}${query}`);
+      if (!Array.isArray(page?.value)) {
+        throw new Error(
+          `Fabric returned an invalid role assignment list for ${workspaceId}`,
+        );
+      }
+      assignments.push(...page.value);
+      continuationToken = page.continuationToken;
+    } while (continuationToken);
+    return assignments;
+  };
+  const assignments = await readAssignments();
 
   for (const principalId of principalIds) {
     const existing = assignments.filter(
@@ -138,6 +144,17 @@ async function ensureWorkspaceViewerAccess({
       principal: { id: principalId, type: "User" },
       role: "Viewer",
     });
+  }
+
+  const verifiedAssignments = await readAssignments();
+  for (const principalId of principalIds) {
+    if (
+      !verifiedAssignments.some(
+        (assignment) => assignment.principal?.id === principalId,
+      )
+    ) {
+      throw new Error(`Workspace Viewer access was not recorded for ${principalId}`);
+    }
   }
 }
 

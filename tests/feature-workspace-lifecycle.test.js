@@ -89,6 +89,12 @@ test("workspace access grants Viewer only to principals without an existing role
   const tenantAdminId = "11111111-1111-1111-1111-111111111111";
   const actorId = "22222222-2222-2222-2222-222222222222";
   const calls = [];
+  const assignments = [
+    {
+      principal: { id: tenantAdminId, type: "User" },
+      role: "Admin",
+    },
+  ];
 
   await lifecycle.ensureWorkspaceViewerAccess({
     workspaceId: "workspace-id",
@@ -96,15 +102,12 @@ test("workspace access grants Viewer only to principals without an existing role
     request: async (method, path, body) => {
       calls.push({ method, path, body });
       if (method === "GET") {
-        return {
-          value: [
-            {
-              principal: { id: tenantAdminId, type: "User" },
-              role: "Admin",
-            },
-          ],
-        };
+        return { value: assignments };
       }
+      assignments.push({
+        principal: body.principal,
+        role: body.role,
+      });
       return { id: "assignment-id" };
     },
   });
@@ -119,6 +122,7 @@ test("workspace access grants Viewer only to principals without an existing role
         role: "Viewer",
       },
     },
+    { method: "GET", path: "/workspaces/workspace-id/roleAssignments", body: undefined },
   ]);
 });
 
