@@ -5,11 +5,11 @@
 When the user asks to implement a task or file:
 
 1. Work only on the requested task. Inspect the worktree first; preserve unrelated or uncommitted changes. If another task has dirty files, use a separate worktree rather than switching branches or stashing those changes.
-2. Create `feature/<short-name>` from `development` and push the branch to create its remote ref. The feature-workspace workflow provisions the isolated Fabric workspace for that branch. Verify the workspace/branch mapping and provisioning result before using it.
+2. Create `feature/<short-name>` from `development` and push the branch to create its remote ref. A trusted same-repository `feature/*` branch-push workflow provisions the isolated Fabric workspace before the PR is opened. Verify the workspace/branch mapping and provisioning result before using it; when the PR opens, associate it only after confirming its head is that branch and its base is `development`.
 3. Use the feature workspace for task-scoped Fabric data checks. Do not use shared Dev/Test/Prod data for feature tests.
 4. Implement test-first: define expected contracts, add focused tests, run them and confirm the missing behavior fails, then implement the smallest change and rerun focused and CI checks.
-5. After validation passes, create a task-scoped commit, push it, and open or update the PR. Do not ask for a separate commit approval for this normal workflow. Never commit directly to `development` and do not merge the PR; the user reviews and controls merge.
-6. On PR close/merge, clean up only the feature workspace recorded as owned by that PR and its remote feature branch. A review approval without PR closure is not a cleanup signal. If an abandoned feature branch is deleted before a PR exists, clean up only its recorded workspace. Remove a local branch only if it is clean and no worktree is using it; otherwise preserve it and report why.
+5. After validation passes, create a task-scoped commit, push it, and open or update the PR targeting `development`. Do not ask for a separate commit approval for this normal workflow. Never commit directly to `development` or merge the PR; the user reviews and manually controls the merge.
+6. When the user merges the PR, sync the shared Development workspace to that exact merge commit and verify the sync succeeded before cleaning up. Only then may automation delete the feature workspace recorded as owned by that PR and its remote feature branch. If the sync fails, or ownership is missing or ambiguous, preserve the feature workspace and report the failure. A PR closed without merging may clean up its owned feature resources without syncing Development. A review approval alone is not a cleanup signal. If an abandoned feature branch is deleted before a PR exists, clean up only its recorded workspace. Remove a local branch only if it is clean and no worktree is using it; otherwise preserve it and report why.
 
 ## Test-driven development
 
