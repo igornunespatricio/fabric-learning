@@ -1,0 +1,44 @@
+[
+  {
+    "sale_id": "sale-001",
+    "sale_date": "2025-01-08",
+    "store_id": "store-001",
+    "product_id": "product-001",
+    "quantity": 2
+  },
+  {
+    "sale_id": "sale-002",
+    "sale_date": "2025-01-09",
+    "store_id": "store-002",
+    "product_id": "product-002",
+    "quantity": 1
+  },
+  {
+    "sale_id": "sale-003",
+    "sale_date": "2025-01-10",
+    "store_id": "store-001",
+    "product_id": "product-003",
+    "quantity": 3
+  },
+  {
+    "sale_id": "sale-004",
+    "sale_date": "2025-01-11",
+    "store_id": "store-002",
+    "product_id": "product-001",
+    "quantity": 4
+  },
+  {
+    "sale_id": "sale-005",
+    "sale_date": "2025-01-12",
+    "store_id": "store-001",
+    "product_id": "product-002",
+    "quantity": 2
+  },
+  {
+    "sale_id": "sale-006",
+    "sale_date": "2025-01-13",
+    "store_id": "store-002",
+    "product_id": "product-003",
+    "quantity": 5
+  }
+]
