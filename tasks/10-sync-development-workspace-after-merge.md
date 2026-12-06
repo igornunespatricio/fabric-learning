@@ -2,7 +2,7 @@
 
 ## Goal
 
-Ensure an approved PR merged to `development` is reflected in the shared Dev Fabric workspace.
+Ensure each PR manually merged to `development` is reflected in the shared Development Fabric workspace before its feature workspace is cleaned up.
 
 ## Dependencies
 
@@ -12,32 +12,35 @@ Ensure an approved PR merged to `development` is reflected in the shared Dev Fab
 
 ## Scope
 
-- First document and exercise the Fabric UI update-from-Git flow after merge.
-- Optionally add a narrowly scoped GitHub Actions/API sync once the manual behavior is understood.
+- On the PR `closed` event with `merged == true`, sync Development to the exact merge commit through a narrowly scoped GitHub Actions/Fabric API workflow.
+- Poll the Fabric operation, surface conflicts or failures, and report a verified success result to the feature-workspace cleanup flow.
+- Document and retain the Fabric UI update-from-Git procedure as a recovery/fallback path when API automation is unavailable.
 - Do not deploy Dev to Test or Prod in this task.
 
 ## Steps
 
-1. Merge only a task-approved PR into `development`.
-2. Capture the merge commit SHA and inspect Git status for the Dev workspace.
-3. Update Dev from Git using the Fabric UI; resolve conflicts explicitly rather than automatically overwriting content.
-4. Verify the expected items and relationships in Dev.
-5. If requested, automate the same sync through Fabric Git APIs, including operation polling and visible error reporting.
+1. The user manually merges an approved PR into `development`; automation must never merge it.
+2. Capture the merge commit SHA from the PR event and validate that the target branch is `development`.
+3. Update Development from Git to that commit, wait for the operation to finish, and resolve conflicts explicitly rather than automatically overwriting content.
+4. Verify that Development reflects the intended commit and contains the expected items and relationships.
+5. Report the exact commit SHA and sync result. Permit feature-workspace cleanup only after verified sync success; on failure, keep the feature workspace and surface an actionable error.
 
 ## Acceptance criteria
 
 - Dev matches the intended merged commit and contains the expected Lakehouse/model/report definitions.
 - Conflicts or missing dependencies are surfaced; there is no success-shaped fallback.
+- Sync success is verified before the associated feature workspace or remote branch is deleted; sync failure preserves the feature workspace.
+- The workflow never merges a PR and runs only after the user has merged it.
 - Test and Prod remain untouched.
 - The exact commit SHA and sync result are recorded.
 
 ## Validation
 
-Compare workspace Git status before/after update and verify required items in Dev.
+Exercise successful and failed sync paths in an approved non-production setup. Compare workspace Git status before/after update, verify the expected commit and required items in Dev, and confirm cleanup is gated on successful sync.
 
 ## Risks and access
 
-Requires workspace contributor/admin permissions and Fabric Git credentials. API identity support differs by item type; preserve the UI path if an item is not automatable.
+Requires workspace contributor/admin permissions and Fabric Git credentials. API identity support differs by item type; if the API path is unavailable, retain the UI fallback and do not signal cleanup until a successful sync is verified.
 
 ## Commit and PR
 

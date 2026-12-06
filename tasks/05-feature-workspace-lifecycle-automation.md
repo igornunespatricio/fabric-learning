@@ -2,7 +2,7 @@
 
 ## Goal
 
-Automate one isolated Fabric workspace for each feature branch, then remove that workspace and the remote feature branch only after its PR is merged or closed.
+Automate one isolated Fabric workspace for each feature branch. After the user manually merges its PR, remove that workspace and the remote feature branch only after Development has synced successfully to the merge commit.
 
 ## Dependencies
 
@@ -12,10 +12,11 @@ Automate one isolated Fabric workspace for each feature branch, then remove that
 
 ## Scope
 
-- Add a narrowly scoped GitHub Actions workflow for remote creation of `feature/*` branches and their PRs targeting `development`.
+- Add a narrowly scoped GitHub Actions workflow that provisions on trusted same-repository pushes to `feature/*`; when a PR opens, associate it only if its head is that branch and its base is `development`.
 - Provision and connect the branch workspace using the approved Fabric APIs/configuration or validated UI fallback.
 - Persist a reliable, auditable mapping between a feature branch/PR and its workflow-owned workspace.
-- Clean up only that recorded workspace and remote feature branch after PR close/merge; review approval alone is not a cleanup event.
+- After a merged PR has synced Development to its exact merge commit and the sync is verified, clean up only that recorded workspace and remote feature branch. If the sync fails, preserve the workspace and report the failure.
+- A PR closed without merging may clean up its owned feature resources without syncing Development; review approval alone is not a cleanup event.
 - Clean up an abandoned feature workspace if its remote feature branch is deleted before a PR is opened.
 - Do not change the shared Dev/Test/Prod workspaces or deployment pipeline outside the feature-workspace lifecycle.
 
@@ -26,15 +27,17 @@ Automate one isolated Fabric workspace for each feature branch, then remove that
 3. Create the workspace idempotently; retries must reuse the recorded workspace or report an explicit failure, never silently create duplicates.
 4. Connect it to the matching feature branch using the configured GitHub credentials connection; initialize and sync definitions.
 5. Persist workspace identity and ownership metadata so the PR-close cleanup can prove the exact target.
-6. Add cleanup for merged/closed PRs. Verify repository, base branch, feature branch, and ownership record before deleting the workspace and remote branch; make already-absent resources an explicit, logged idempotent outcome.
-7. Add the same ownership-checked cleanup for a deleted `feature/*` branch that never received a PR.
-8. Restrict secrets to trusted same-repository events; do not use privileged `pull_request_target` to execute untrusted PR code.
+6. For merged PRs, wait for the Development sync workflow to report success for the exact merge commit. Verify repository, base branch, feature branch, sync result, and ownership record before deleting the workspace and remote branch. On sync failure or missing/ambiguous ownership, retain the workspace and report the failure; make already-absent resources an explicit, logged idempotent outcome.
+7. Add cleanup for PRs closed without merging. Verify repository, base branch, feature branch, and ownership record before deleting the workspace and remote branch; do not run a Development sync.
+8. Add the same ownership-checked cleanup for a deleted `feature/*` branch that never received a PR.
+9. Restrict secrets to trusted same-repository events; do not use privileged `pull_request_target` to execute untrusted PR code.
 
 ## Acceptance criteria
 
 - A qualifying feature branch creates at most one connected feature workspace before implementation proceeds.
 - Retries do not create duplicates or hide provisioning failures.
-- A PR review approval leaves the workspace and branch intact; closing or merging the PR removes only its recorded workspace and remote feature branch.
+- A PR review approval leaves the workspace and branch intact. An unmerged close removes only its recorded feature resources; a merge removes them only after a successful Development sync to the merge commit.
+- If Development sync fails, the feature workspace remains available and the failure is visible for recovery.
 - Deleting an abandoned feature branch removes only the workspace recorded for that branch.
 - Fork PRs and PRs targeting unrelated base branches cannot access Fabric credentials or trigger provisioning/cleanup.
 - Dev/Test/Prod workspace IDs cannot be targeted by the cleanup job.
@@ -42,7 +45,7 @@ Automate one isolated Fabric workspace for each feature branch, then remove that
 
 ## Validation
 
-Run unit tests for event and ownership logic, then exercise create, retry, PR-close, merge, and abandoned-branch cleanup paths on an approved non-production feature. Inspect workflow permissions and logs for secret exposure. Confirm cleanup failures remain visible.
+Run unit tests for event, ownership, sync ordering, and cleanup logic, then exercise create, retry, unmerged-close, merge/sync-success, merge/sync-failure, and abandoned-branch cleanup paths on an approved non-production feature. Inspect workflow permissions and logs for secret exposure. Confirm cleanup failures remain visible and a failed sync never deletes the feature workspace.
 
 ## Risks and access
 
