@@ -65,47 +65,19 @@ function buildGitConnectRequest({ branch, connectionId }) {
   };
 }
 
-function resolveWorkspaceViewerIds({
-  tenantAdminObjectId,
-  githubLogins,
-  githubUserObjectIds,
-}) {
-  if (!GUID_PATTERN.test(tenantAdminObjectId || "")) {
-    throw new Error("Missing or invalid FABRIC_TENANT_ADMIN_OBJECT_ID");
-  }
-
-  let userMap;
-  try {
-    userMap = JSON.parse(githubUserObjectIds);
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    throw new Error("FABRIC_GITHUB_USER_OBJECT_IDS must be valid JSON");
-  }
-  if (!userMap || typeof userMap !== "object" || Array.isArray(userMap)) {
-    throw new Error("FABRIC_GITHUB_USER_OBJECT_IDS must be a JSON object");
-  }
-
-  const objectIds = [tenantAdminObjectId];
-  for (const login of new Set(githubLogins.filter(Boolean))) {
-    const objectId = userMap[login];
-    if (!objectId) {
-      throw new Error(`No Entra object ID mapping configured for GitHub user ${login}`);
-    }
-    if (!GUID_PATTERN.test(objectId)) {
-      throw new Error(`Invalid Entra object ID mapping for GitHub user ${login}`);
-    }
-    if (!objectIds.includes(objectId)) objectIds.push(objectId);
-  }
-  return objectIds;
-}
-
-async function ensureWorkspaceViewerAccess({
+async function ensureWorkspaceGroupViewerAccess({
   workspaceId,
-  principalIds,
+  groupId,
   token,
   fetchImpl = fetch,
   request,
 }) {
+  if (!GUID_PATTERN.test(groupId || "")) {
+    throw new Error(
+      "Missing or invalid FABRIC_FEATURE_WORKSPACE_REVIEWERS_GROUP_ID",
+    );
+  }
+
   const fabricCall =
     request ||
     ((method, path, body) =>
@@ -130,48 +102,40 @@ async function ensureWorkspaceViewerAccess({
     return assignments;
   };
   const assignments = await readAssignments();
-
-  for (const principalId of principalIds) {
-    const existing = assignments.filter(
-      (assignment) => assignment.principal?.id === principalId,
-    );
-    if (existing.length > 1) {
-      throw new Error(`Multiple workspace role assignments found for ${principalId}`);
-    }
-    if (existing.length === 1) continue;
-
+  const existing = assignments.filter(
+    (assignment) => assignment.principal?.id === groupId,
+  );
+  if (existing.some((assignment) => assignment.principal?.type !== "Group")) {
+    throw new Error(`Workspace principal ${groupId} exists with a non-group type`);
+  }
+  if (existing.length > 1) {
+    throw new Error(`Multiple workspace role assignments found for group ${groupId}`);
+  }
+  if (existing.length === 0) {
     await fabricCall("POST", basePath, {
-      principal: { id: principalId, type: "User" },
+      principal: { id: groupId, type: "Group" },
       role: "Viewer",
     });
   }
 
   const verifiedAssignments = await readAssignments();
-  for (const principalId of principalIds) {
-    if (
-      !verifiedAssignments.some(
-        (assignment) => assignment.principal?.id === principalId,
-      )
-    ) {
-      throw new Error(`Workspace Viewer access was not recorded for ${principalId}`);
-    }
+  if (
+    !verifiedAssignments.some(
+      (assignment) =>
+        assignment.principal?.id === groupId &&
+        assignment.principal?.type === "Group",
+    )
+  ) {
+    throw new Error(`Workspace Viewer access was not recorded for group ${groupId}`);
   }
 }
 
-function workflowGithubLogins() {
-  return [
-    process.env.FABRIC_GITHUB_ACTOR,
-    process.env.FABRIC_PR_AUTHOR_GITHUB_LOGIN,
-  ].filter(Boolean);
-}
-
 async function grantWorkflowWorkspaceAccess(token, workspaceId) {
-  const principalIds = resolveWorkspaceViewerIds({
-    tenantAdminObjectId: process.env.FABRIC_TENANT_ADMIN_OBJECT_ID,
-    githubLogins: workflowGithubLogins(),
-    githubUserObjectIds: process.env.FABRIC_GITHUB_USER_OBJECT_IDS || "{}",
+  await ensureWorkspaceGroupViewerAccess({
+    token,
+    workspaceId,
+    groupId: process.env.FABRIC_FEATURE_WORKSPACE_REVIEWERS_GROUP_ID,
   });
-  await ensureWorkspaceViewerAccess({ token, workspaceId, principalIds });
 }
 
 function findOwnedWorkspace(workspaces, { displayName, description, capacityId }) {
@@ -889,8 +853,7 @@ module.exports = {
   isCleanupEvent,
   isSafeCleanupTarget,
   buildGitConnectRequest,
-  resolveWorkspaceViewerIds,
-  ensureWorkspaceViewerAccess,
+  ensureWorkspaceGroupViewerAccess,
   findOwnedWorkspace,
   resolveGitSyncHashes,
   canCleanupClosedPr,

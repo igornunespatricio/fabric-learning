@@ -56,49 +56,14 @@ test("PR association requires same-repository feature head and development base"
   );
 });
 
-test("workspace access includes the tenant admin and deduplicated mapped GitHub actors", () => {
-  const tenantAdminId = "11111111-1111-1111-1111-111111111111";
-  const authorId = "22222222-2222-2222-2222-222222222222";
-
-  assert.deepEqual(
-    lifecycle.resolveWorkspaceViewerIds({
-      tenantAdminObjectId: tenantAdminId,
-      githubLogins: ["branch-pusher", "pr-author", "branch-pusher"],
-      githubUserObjectIds: JSON.stringify({
-        "branch-pusher": authorId,
-        "pr-author": authorId,
-      }),
-    }),
-    [tenantAdminId, authorId],
-  );
-});
-
-test("workspace access fails explicitly when an actor has no Entra identity mapping", () => {
-  assert.throws(
-    () =>
-      lifecycle.resolveWorkspaceViewerIds({
-        tenantAdminObjectId: "11111111-1111-1111-1111-111111111111",
-        githubLogins: ["unmapped-user"],
-        githubUserObjectIds: "{}",
-      }),
-    /No Entra object ID mapping.*unmapped-user/,
-  );
-});
-
-test("workspace access grants Viewer only to principals without an existing role", async () => {
-  const tenantAdminId = "11111111-1111-1111-1111-111111111111";
-  const actorId = "22222222-2222-2222-2222-222222222222";
+test("workspace access grants and verifies Viewer for the configured security group", async () => {
+  const groupId = "22222222-2222-2222-2222-222222222222";
   const calls = [];
-  const assignments = [
-    {
-      principal: { id: tenantAdminId, type: "User" },
-      role: "Admin",
-    },
-  ];
+  const assignments = [];
 
-  await lifecycle.ensureWorkspaceViewerAccess({
+  await lifecycle.ensureWorkspaceGroupViewerAccess({
     workspaceId: "workspace-id",
-    principalIds: [tenantAdminId, actorId],
+    groupId,
     request: async (method, path, body) => {
       calls.push({ method, path, body });
       if (method === "GET") {
@@ -118,12 +83,25 @@ test("workspace access grants Viewer only to principals without an existing role
       method: "POST",
       path: "/workspaces/workspace-id/roleAssignments",
       body: {
-        principal: { id: actorId, type: "User" },
+        principal: { id: groupId, type: "Group" },
         role: "Viewer",
       },
     },
     { method: "GET", path: "/workspaces/workspace-id/roleAssignments", body: undefined },
   ]);
+});
+
+test("workspace group access rejects an invalid configured group ID", async () => {
+  await assert.rejects(
+    lifecycle.ensureWorkspaceGroupViewerAccess({
+      workspaceId: "workspace-id",
+      groupId: "not-a-guid",
+      request: async () => {
+        throw new Error("must not call Fabric");
+      },
+    }),
+    /FABRIC_FEATURE_WORKSPACE_REVIEWERS_GROUP_ID/,
+  );
 });
 
 test("review approval is not a cleanup event", () => {
@@ -573,9 +551,6 @@ test("lifecycle workflow uses trusted push/PR/delete events and least-privilege 
   assert.match(workflow, /github\.event_name == 'delete'/);
   assert.match(workflow, /contents: write/);
   assert.match(workflow, /FABRIC_GITHUB_CONNECTION_ID: \$\{\{ secrets\.FABRIC_GITHUB_CONNECTION_ID \}\}/);
-  assert.match(workflow, /FABRIC_TENANT_ADMIN_OBJECT_ID: \$\{\{ secrets\.FABRIC_TENANT_ADMIN_OBJECT_ID \}\}/);
-  assert.match(workflow, /FABRIC_GITHUB_USER_OBJECT_IDS: \$\{\{ secrets\.FABRIC_GITHUB_USER_OBJECT_IDS \}\}/);
-  assert.match(workflow, /FABRIC_GITHUB_ACTOR: \$\{\{ github\.actor \}\}/);
-  assert.match(workflow, /FABRIC_PR_AUTHOR_GITHUB_LOGIN: \$\{\{ github\.event\.pull_request\.user\.login \}\}/);
+  assert.match(workflow, /FABRIC_FEATURE_WORKSPACE_REVIEWERS_GROUP_ID: \$\{\{ secrets\.FABRIC_FEATURE_WORKSPACE_REVIEWERS_GROUP_ID \}\}/);
   assert.match(workflow, /if: always\(\)/);
 });

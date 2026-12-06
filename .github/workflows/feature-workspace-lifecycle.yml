@@ -42,9 +42,7 @@ jobs:
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           FABRIC_CAPACITY_ID: ${{ secrets.FABRIC_CAPACITY_ID }}
           FABRIC_GITHUB_CONNECTION_ID: ${{ secrets.FABRIC_GITHUB_CONNECTION_ID }}
-          FABRIC_TENANT_ADMIN_OBJECT_ID: ${{ secrets.FABRIC_TENANT_ADMIN_OBJECT_ID }}
-          FABRIC_GITHUB_USER_OBJECT_IDS: ${{ secrets.FABRIC_GITHUB_USER_OBJECT_IDS }}
-          FABRIC_GITHUB_ACTOR: ${{ github.actor }}
+          FABRIC_FEATURE_WORKSPACE_REVIEWERS_GROUP_ID: ${{ secrets.FABRIC_FEATURE_WORKSPACE_REVIEWERS_GROUP_ID }}
         run: node scripts/feature-workspace-lifecycle.js provision "${{ github.ref_name }}"
 
       - name: Persist ownership manifest
@@ -89,10 +87,7 @@ jobs:
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           FABRIC_CAPACITY_ID: ${{ secrets.FABRIC_CAPACITY_ID }}
           FABRIC_GITHUB_CONNECTION_ID: ${{ secrets.FABRIC_GITHUB_CONNECTION_ID }}
-          FABRIC_TENANT_ADMIN_OBJECT_ID: ${{ secrets.FABRIC_TENANT_ADMIN_OBJECT_ID }}
-          FABRIC_GITHUB_USER_OBJECT_IDS: ${{ secrets.FABRIC_GITHUB_USER_OBJECT_IDS }}
-          FABRIC_GITHUB_ACTOR: ${{ github.actor }}
-          FABRIC_PR_AUTHOR_GITHUB_LOGIN: ${{ github.event.pull_request.user.login }}
+          FABRIC_FEATURE_WORKSPACE_REVIEWERS_GROUP_ID: ${{ secrets.FABRIC_FEATURE_WORKSPACE_REVIEWERS_GROUP_ID }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: node scripts/feature-workspace-lifecycle.js associate "$BRANCH" "$PR_NUMBER"
