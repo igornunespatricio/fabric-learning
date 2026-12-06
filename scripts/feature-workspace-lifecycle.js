@@ -85,10 +85,10 @@ function findOwnedWorkspace(workspaces, { displayName, description, capacityId }
 }
 
 function resolveGitSyncHashes({ initialized, status }) {
-  const workspaceHead =
-    typeof status?.workspaceHead === "string"
-      ? status.workspaceHead
-      : initialized?.workspaceHead;
+  const isWorkspaceHead = (value) => value === null || typeof value === "string";
+  const workspaceHead = isWorkspaceHead(status?.workspaceHead)
+    ? status.workspaceHead
+    : initialized?.workspaceHead;
   const remoteCommitHash =
     typeof status?.remoteCommitHash === "string" &&
     status.remoteCommitHash.length > 0
@@ -96,7 +96,7 @@ function resolveGitSyncHashes({ initialized, status }) {
       : initialized?.remoteCommitHash;
 
   if (
-    typeof workspaceHead !== "string" ||
+    !isWorkspaceHead(workspaceHead) ||
     typeof remoteCommitHash !== "string" ||
     remoteCommitHash.length === 0
   ) {

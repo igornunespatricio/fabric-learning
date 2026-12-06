@@ -261,12 +261,12 @@ test("Git update accepts an empty initial workspace head and uses status as fall
   assert.deepEqual(
     lifecycle.resolveGitSyncHashes({
       initialized: {
-        workspaceHead: "",
+        workspaceHead: null,
         remoteCommitHash: "remote-head",
       },
     }),
     {
-      workspaceHead: "",
+      workspaceHead: null,
       remoteCommitHash: "remote-head",
     },
   );
