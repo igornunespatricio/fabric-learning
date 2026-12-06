@@ -141,6 +141,18 @@ test("merged cleanup requires exact merge commit sync success", () => {
       merged: true,
       mergeCommitSha: "merge-123",
       syncHeadSha: "merge-123",
+      syncConclusion: "workflow_not_found",
+      repositoryVerified: true,
+      baseRef: "development",
+      ownershipCount: 1,
+    }),
+    false,
+  );
+  assert.equal(
+    lifecycle.canCleanupMergedPr({
+      merged: true,
+      mergeCommitSha: "merge-123",
+      syncHeadSha: "merge-123",
       syncConclusion: "failure",
       repositoryVerified: true,
       baseRef: "development",
@@ -148,6 +160,47 @@ test("merged cleanup requires exact merge commit sync success", () => {
     }),
     false,
   );
+});
+
+test("missing Development sync workflow is reported as an unverified sync", async () => {
+  const missingWorkflow = new Error("gh run list failed");
+  missingWorkflow.stderr = Buffer.from(
+    "could not find any workflows named Sync Development after merge",
+  );
+  const result = await lifecycle.waitForDevelopmentSync("merge-123", {
+    listRuns: () => {
+      throw missingWorkflow;
+    },
+  });
+
+  assert.equal(result, "workflow_not_found");
+});
+
+test("Development sync wait requires a successful run for the exact commit", async () => {
+  const mergeCommitSha = "a".repeat(40);
+  let queriedWorkflow;
+  const result = await lifecycle.waitForDevelopmentSync(mergeCommitSha, {
+    workflow: "Sync Development after merge",
+    listRuns: (workflow) => {
+      queriedWorkflow = workflow;
+      return [
+        {
+          headSha: "b".repeat(40),
+          status: "completed",
+          conclusion: "success",
+        },
+        {
+          headSha: mergeCommitSha,
+          status: "completed",
+          conclusion: "success",
+        },
+      ];
+    },
+    attempts: 1,
+  });
+
+  assert.equal(queriedWorkflow, "Sync Development after merge");
+  assert.equal(result, "success");
 });
 
 test("unmerged close cleanup requires ownership without sync", () => {
@@ -346,6 +399,108 @@ test("Git update accepts an empty initial workspace head and uses status as fall
       workspaceHead: "current-workspace-head",
       remoteCommitHash: "current-remote-head",
     },
+  );
+});
+
+test("Development sync only applies the exact remote commit without local edits", () => {
+  const mergeCommitSha = "a".repeat(40);
+  const request = lifecycle.buildDevelopmentSyncRequest({
+    mergeCommitSha,
+    status: {
+      workspaceHead: "b".repeat(40),
+      remoteCommitHash: mergeCommitSha,
+      changes: [
+        {
+          workspaceChange: "None",
+          remoteChange: "Modified",
+          conflictType: "None",
+        },
+      ],
+    },
+  });
+
+  assert.deepEqual(request, {
+    workspaceHead: "b".repeat(40),
+    remoteCommitHash: mergeCommitSha,
+    options: { allowOverrideItems: true },
+  });
+});
+
+test("Development sync refuses a moved branch and local edits or conflicts", () => {
+  const mergeCommitSha = "a".repeat(40);
+  assert.throws(
+    () =>
+      lifecycle.buildDevelopmentSyncRequest({
+        mergeCommitSha,
+        status: {
+          workspaceHead: "b".repeat(40),
+          remoteCommitHash: "c".repeat(40),
+          changes: [],
+        },
+      }),
+    /remote Git head.*does not match merge commit/i,
+  );
+  assert.throws(
+    () =>
+      lifecycle.buildDevelopmentSyncRequest({
+        mergeCommitSha,
+        status: {
+          workspaceHead: "b".repeat(40),
+          remoteCommitHash: mergeCommitSha,
+          changes: [
+            {
+              workspaceChange: "Modified",
+              remoteChange: "Modified",
+              conflictType: "Conflict",
+            },
+          ],
+        },
+      }),
+    /local changes or conflicts/i,
+  );
+  assert.throws(
+    () =>
+      lifecycle.buildDevelopmentSyncRequest({
+        mergeCommitSha,
+        status: {
+          workspaceHead: "b".repeat(40),
+          remoteCommitHash: mergeCommitSha,
+          changes: [
+            {
+              workspaceChange: "Modified",
+              remoteChange: "None",
+              conflictType: "None",
+            },
+          ],
+        },
+      }),
+    /local changes or conflicts/i,
+  );
+});
+
+test("Development sync verification requires exact heads and no remaining changes", () => {
+  const mergeCommitSha = "a".repeat(40);
+  assert.equal(
+    lifecycle.isDevelopmentSyncVerified(
+      {
+        workspaceHead: mergeCommitSha,
+        remoteCommitHash: mergeCommitSha,
+        changes: [],
+      },
+      mergeCommitSha,
+    ),
+    true,
+  );
+  assert.equal(
+    lifecycle.isDevelopmentSyncVerified(
+      {
+        workspaceHead: mergeCommitSha,
+        remoteCommitHash: mergeCommitSha,
+        changes: [{ workspaceChange: "Modified" }],
+      },
+      mergeCommitSha,
+    ),
+    false,
   );
 });
 
@@ -581,8 +736,25 @@ test("lifecycle workflow uses trusted push/PR/delete events and least-privilege 
   assert.match(workflow, /github\.event\.pull_request\.merged == false/);
   assert.match(workflow, /github\.event\.pull_request\.merged == true/);
   assert.match(workflow, /github\.event_name == 'delete'/);
+  assert.match(workflow, /actions: read/);
   assert.match(workflow, /contents: write/);
   assert.match(workflow, /FABRIC_GITHUB_CONNECTION_ID: \$\{\{ secrets\.FABRIC_GITHUB_CONNECTION_ID \}\}/);
   assert.match(workflow, /FABRIC_FEATURE_WORKSPACE_REVIEWERS_GROUP_ID: \$\{\{ secrets\.FABRIC_FEATURE_WORKSPACE_REVIEWERS_GROUP_ID \}\}/);
   assert.match(workflow, /if: always\(\)/);
+});
+
+test("Development sync workflow runs on development pushes and reports the exact commit", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const workflow = fs.readFileSync(
+    path.join(__dirname, "..", ".github", "workflows", "development-sync.yml"),
+    "utf8",
+  );
+
+  assert.match(workflow, /name: Sync Development after merge/);
+  assert.match(workflow, /branches:\s*\n\s+- development/);
+  assert.match(workflow, /sync-development "\$MERGE_COMMIT_SHA"/);
+  assert.match(workflow, /github\.sha/);
+  assert.match(workflow, /GITHUB_STEP_SUMMARY/);
+  assert.doesNotMatch(workflow, /PreferWorkspace|conflictResolutionPolicy/);
 });

@@ -182,6 +182,123 @@ function resolveGitSyncHashes({ initialized, status }) {
   return { workspaceHead, remoteCommitHash };
 }
 
+function buildDevelopmentSyncRequest({ mergeCommitSha, status }) {
+  if (!/^[0-9a-f]{40}$/i.test(mergeCommitSha || "")) {
+    throw new Error("Invalid Development sync merge commit SHA");
+  }
+  if (status?.remoteCommitHash !== mergeCommitSha) {
+    throw new Error(
+      `Development remote Git head ${status?.remoteCommitHash || "unknown"} does not match merge commit ${mergeCommitSha}`,
+    );
+  }
+  if (!Array.isArray(status.changes)) {
+    throw new Error("Development Git status did not include a changes array");
+  }
+  const unsafeChanges = status.changes.filter(
+    (change) =>
+      change.conflictType === "Conflict" ||
+      !["None", "Unmodified"].includes(change.workspaceChange),
+  );
+  if (unsafeChanges.length > 0) {
+    throw new Error(
+      `Development has ${unsafeChanges.length} local changes or conflicts; refusing to overwrite them`,
+    );
+  }
+
+  const { workspaceHead, remoteCommitHash } = resolveGitSyncHashes({ status });
+  if (workspaceHead === mergeCommitSha) {
+    if (status.changes.length === 0) return null;
+    throw new Error(
+      "Development reports Git changes despite matching workspace and remote heads",
+    );
+  }
+  return {
+    workspaceHead,
+    remoteCommitHash,
+    options: { allowOverrideItems: true },
+  };
+}
+
+function isDevelopmentSyncVerified(status, mergeCommitSha) {
+  return (
+    status?.workspaceHead === mergeCommitSha &&
+    status?.remoteCommitHash === mergeCommitSha &&
+    Array.isArray(status.changes) &&
+    status.changes.length === 0
+  );
+}
+
+async function syncDevelopmentWorkspace(mergeCommitSha) {
+  if (!/^[0-9a-f]{40}$/i.test(mergeCommitSha || "")) {
+    throw new Error("Invalid Development sync merge commit SHA");
+  }
+  const token = await getFabricToken();
+  const connection = await withRetry(
+    () =>
+      fabricRequest(
+        token,
+        "GET",
+        `/workspaces/${DEVELOPMENT_WORKSPACE_ID}/git/connection`,
+      ),
+    3,
+  );
+  const gitProvider = connection?.gitProviderDetails;
+  if (
+    connection?.gitConnectionState !== "ConnectedAndInitialized" ||
+    gitProvider?.gitProviderType !== "GitHub" ||
+    gitProvider.ownerName !== "igornunespatricio" ||
+    gitProvider.repositoryName !== "fabric-learning" ||
+    gitProvider.branchName !== "development"
+  ) {
+    throw new Error(
+      `Development workspace ${DEVELOPMENT_WORKSPACE_ID} is not connected to igornunespatricio/fabric-learning:development`,
+    );
+  }
+
+  let status = await withRetry(
+    () =>
+      fabricRequest(
+        token,
+        "GET",
+        `/workspaces/${DEVELOPMENT_WORKSPACE_ID}/git/status`,
+      ),
+    3,
+  );
+  const updateRequest = buildDevelopmentSyncRequest({
+    mergeCommitSha,
+    status,
+  });
+  if (updateRequest) {
+    await fabricRequest(
+      token,
+      "POST",
+      `/workspaces/${DEVELOPMENT_WORKSPACE_ID}/git/updateFromGit`,
+      updateRequest,
+    );
+    status = await withRetry(
+      () =>
+        fabricRequest(
+          token,
+          "GET",
+          `/workspaces/${DEVELOPMENT_WORKSPACE_ID}/git/status`,
+        ),
+      3,
+    );
+  }
+  if (!isDevelopmentSyncVerified(status, mergeCommitSha)) {
+    const remainingChanges = Array.isArray(status?.changes)
+      ? status.changes.length
+      : "unknown";
+    throw new Error(
+      `Development workspace sync was not verified at ${mergeCommitSha}; ` +
+        `workspace head=${status?.workspaceHead || "unknown"}, ` +
+        `remote head=${status?.remoteCommitHash || "unknown"}, ` +
+        `remaining changes=${remainingChanges}`,
+    );
+  }
+  console.log(`Development sync verified at ${mergeCommitSha}`);
+}
+
 function canCleanupClosedPr({
   merged,
   repositoryVerified,
@@ -707,25 +824,50 @@ function getCleanupManifest(
   return read(branch) || fetch(branch, headSha);
 }
 
-async function waitForDevelopmentSync(mergeCommitSha) {
-  const workflow = process.env.DEVELOPMENT_SYNC_WORKFLOW || "Sync Development after merge";
-  for (let attempt = 0; attempt < 30; attempt += 1) {
-    const runs = ghJson([
-      "run",
-      "list",
-      "--workflow",
-      workflow,
-      "--json",
-      "status,conclusion,headSha",
-      "--limit",
-      "100",
-    ]);
-    const matching = runs.filter((run) => run.headSha === mergeCommitSha);
-    if (matching.length > 0) {
-      const completed = matching.find((run) => run.status === "completed");
-      if (completed) return completed.conclusion || "unknown";
+async function waitForDevelopmentSync(
+  mergeCommitSha,
+  {
+    workflow =
+      process.env.DEVELOPMENT_SYNC_WORKFLOW || "Sync Development after merge",
+    listRuns = (workflowName) =>
+      ghJson([
+        "run",
+        "list",
+        "--workflow",
+        workflowName,
+        "--json",
+        "status,conclusion,headSha",
+        "--limit",
+        "100",
+      ]),
+    attempts = 30,
+    delay = () => new Promise((resolve) => setTimeout(resolve, 30000)),
+  } = {},
+) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    let runs;
+    try {
+      runs = listRuns(workflow);
+    } catch (error) {
+      const details = `${error.message}\n${error.stderr?.toString() || ""}`;
+      if (/could not find any workflows named/i.test(details)) {
+        return "workflow_not_found";
+      }
+      throw error;
     }
-    await new Promise((resolve) => setTimeout(resolve, 30000));
+    const matching = runs.filter((run) => run.headSha === mergeCommitSha);
+    const successful = matching.find(
+      (run) => run.status === "completed" && run.conclusion === "success",
+    );
+    if (successful) return successful.conclusion;
+    const completed = matching.find((run) => run.status === "completed");
+    if (
+      completed &&
+      matching.every((run) => run.status === "completed")
+    ) {
+      return completed.conclusion || "unknown";
+    }
+    if (attempt + 1 < attempts) await delay();
   }
   return "not_reported";
 }
@@ -733,6 +875,10 @@ async function waitForDevelopmentSync(mergeCommitSha) {
 async function runCli() {
   const mode = process.argv[2];
   const branch = process.argv[3];
+  if (mode === "sync-development") {
+    await syncDevelopmentWorkspace(branch);
+    return;
+  }
   if (mode === "provision") {
     await provisionFeatureWorkspace(branch);
     return;
@@ -823,9 +969,19 @@ async function runCli() {
       ownershipCount: 1,
     });
     if (!allowed) {
-      console.error(
-        `Development sync did not succeed for ${mergeCommitSha} (${syncConclusion}); preserving workspace.`,
-      );
+      if (syncConclusion === "workflow_not_found") {
+        const workflow =
+          process.env.DEVELOPMENT_SYNC_WORKFLOW ||
+          "Sync Development after merge";
+        console.error(
+          `Required Development sync workflow "${workflow}" was not found; ` +
+            "preserving workspace.",
+        );
+      } else {
+        console.error(
+          `Development sync did not succeed for ${mergeCommitSha} (${syncConclusion}); preserving workspace.`,
+        );
+      }
       process.exitCode = 1;
       return;
     }
@@ -844,7 +1000,9 @@ async function runCli() {
     }
     return;
   }
-  throw new Error("Usage: feature-workspace-lifecycle.js <provision|associate|delete|close-unmerged|close-merged>");
+  throw new Error(
+    "Usage: feature-workspace-lifecycle.js <provision|associate|sync-development|delete|close-unmerged|close-merged>",
+  );
 }
 
 if (require.main === module) {
@@ -875,4 +1033,7 @@ module.exports = {
   readManifest,
   writeManifest,
   getCleanupManifest,
+  buildDevelopmentSyncRequest,
+  isDevelopmentSyncVerified,
+  waitForDevelopmentSync,
 };
