@@ -56,6 +56,72 @@ test("PR association requires same-repository feature head and development base"
   );
 });
 
+test("workspace access includes the tenant admin and deduplicated mapped GitHub actors", () => {
+  const tenantAdminId = "11111111-1111-1111-1111-111111111111";
+  const authorId = "22222222-2222-2222-2222-222222222222";
+
+  assert.deepEqual(
+    lifecycle.resolveWorkspaceViewerIds({
+      tenantAdminObjectId: tenantAdminId,
+      githubLogins: ["branch-pusher", "pr-author", "branch-pusher"],
+      githubUserObjectIds: JSON.stringify({
+        "branch-pusher": authorId,
+        "pr-author": authorId,
+      }),
+    }),
+    [tenantAdminId, authorId],
+  );
+});
+
+test("workspace access fails explicitly when an actor has no Entra identity mapping", () => {
+  assert.throws(
+    () =>
+      lifecycle.resolveWorkspaceViewerIds({
+        tenantAdminObjectId: "11111111-1111-1111-1111-111111111111",
+        githubLogins: ["unmapped-user"],
+        githubUserObjectIds: "{}",
+      }),
+    /No Entra object ID mapping.*unmapped-user/,
+  );
+});
+
+test("workspace access grants Viewer only to principals without an existing role", async () => {
+  const tenantAdminId = "11111111-1111-1111-1111-111111111111";
+  const actorId = "22222222-2222-2222-2222-222222222222";
+  const calls = [];
+
+  await lifecycle.ensureWorkspaceViewerAccess({
+    workspaceId: "workspace-id",
+    principalIds: [tenantAdminId, actorId],
+    request: async (method, path, body) => {
+      calls.push({ method, path, body });
+      if (method === "GET") {
+        return {
+          value: [
+            {
+              principal: { id: tenantAdminId, type: "User" },
+              role: "Admin",
+            },
+          ],
+        };
+      }
+      return { id: "assignment-id" };
+    },
+  });
+
+  assert.deepEqual(calls, [
+    { method: "GET", path: "/workspaces/workspace-id/roleAssignments", body: undefined },
+    {
+      method: "POST",
+      path: "/workspaces/workspace-id/roleAssignments",
+      body: {
+        principal: { id: actorId, type: "User" },
+        role: "Viewer",
+      },
+    },
+  ]);
+});
+
 test("review approval is not a cleanup event", () => {
   assert.equal(lifecycle.isCleanupEvent("review_submitted"), false);
   assert.equal(lifecycle.isCleanupEvent("closed"), true);
@@ -503,5 +569,9 @@ test("lifecycle workflow uses trusted push/PR/delete events and least-privilege 
   assert.match(workflow, /github\.event_name == 'delete'/);
   assert.match(workflow, /contents: write/);
   assert.match(workflow, /FABRIC_GITHUB_CONNECTION_ID: \$\{\{ secrets\.FABRIC_GITHUB_CONNECTION_ID \}\}/);
+  assert.match(workflow, /FABRIC_TENANT_ADMIN_OBJECT_ID: \$\{\{ secrets\.FABRIC_TENANT_ADMIN_OBJECT_ID \}\}/);
+  assert.match(workflow, /FABRIC_GITHUB_USER_OBJECT_IDS: \$\{\{ secrets\.FABRIC_GITHUB_USER_OBJECT_IDS \}\}/);
+  assert.match(workflow, /FABRIC_GITHUB_ACTOR: \$\{\{ github\.actor \}\}/);
+  assert.match(workflow, /FABRIC_PR_AUTHOR_GITHUB_LOGIN: \$\{\{ github\.event\.pull_request\.user\.login \}\}/);
   assert.match(workflow, /if: always\(\)/);
 });

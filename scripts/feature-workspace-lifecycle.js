@@ -4,6 +4,8 @@ const { execFileSync } = require("node:child_process");
 
 const REPOSITORY = "igornunespatricio/fabric-learning";
 const DEVELOPMENT_WORKSPACE_ID = "654c80bb-240e-4851-959b-3568263eacf7";
+const GUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FORBIDDEN_WORKSPACE_IDS = new Set([
   DEVELOPMENT_WORKSPACE_ID,
 ]);
@@ -61,6 +63,98 @@ function buildGitConnectRequest({ branch, connectionId }) {
       connectionId,
     },
   };
+}
+
+function resolveWorkspaceViewerIds({
+  tenantAdminObjectId,
+  githubLogins,
+  githubUserObjectIds,
+}) {
+  if (!GUID_PATTERN.test(tenantAdminObjectId || "")) {
+    throw new Error("Missing or invalid FABRIC_TENANT_ADMIN_OBJECT_ID");
+  }
+
+  let userMap;
+  try {
+    userMap = JSON.parse(githubUserObjectIds);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw new Error("FABRIC_GITHUB_USER_OBJECT_IDS must be valid JSON");
+  }
+  if (!userMap || typeof userMap !== "object" || Array.isArray(userMap)) {
+    throw new Error("FABRIC_GITHUB_USER_OBJECT_IDS must be a JSON object");
+  }
+
+  const objectIds = [tenantAdminObjectId];
+  for (const login of new Set(githubLogins.filter(Boolean))) {
+    const objectId = userMap[login];
+    if (!objectId) {
+      throw new Error(`No Entra object ID mapping configured for GitHub user ${login}`);
+    }
+    if (!GUID_PATTERN.test(objectId)) {
+      throw new Error(`Invalid Entra object ID mapping for GitHub user ${login}`);
+    }
+    if (!objectIds.includes(objectId)) objectIds.push(objectId);
+  }
+  return objectIds;
+}
+
+async function ensureWorkspaceViewerAccess({
+  workspaceId,
+  principalIds,
+  token,
+  fetchImpl = fetch,
+  request,
+}) {
+  const fabricCall =
+    request ||
+    ((method, path, body) =>
+      fabricRequest(token, method, path, body, fetchImpl));
+  const basePath = `/workspaces/${workspaceId}/roleAssignments`;
+  const assignments = [];
+  let continuationToken;
+  do {
+    const query = continuationToken
+      ? `?continuationToken=${encodeURIComponent(continuationToken)}`
+      : "";
+    const page = await fabricCall("GET", `${basePath}${query}`);
+    if (!Array.isArray(page?.value)) {
+      throw new Error(`Fabric returned an invalid role assignment list for ${workspaceId}`);
+    }
+    assignments.push(...page.value);
+    continuationToken = page.continuationToken;
+  } while (continuationToken);
+
+  for (const principalId of principalIds) {
+    const existing = assignments.filter(
+      (assignment) => assignment.principal?.id === principalId,
+    );
+    if (existing.length > 1) {
+      throw new Error(`Multiple workspace role assignments found for ${principalId}`);
+    }
+    if (existing.length === 1) continue;
+
+    await fabricCall("POST", basePath, {
+      principal: { id: principalId, type: "User" },
+      role: "Viewer",
+    });
+  }
+}
+
+function workflowGithubLogins() {
+  return [
+    process.env.FABRIC_GITHUB_ACTOR,
+    process.env.FABRIC_PR_AUTHOR_GITHUB_LOGIN,
+  ].filter(Boolean);
+}
+
+async function grantWorkflowWorkspaceAccess(token, workspaceId) {
+  const principalIds = resolveWorkspaceViewerIds({
+    tenantAdminObjectId: process.env.FABRIC_TENANT_ADMIN_OBJECT_ID,
+    githubLogins: workflowGithubLogins(),
+    githubUserObjectIds: process.env.FABRIC_GITHUB_USER_OBJECT_IDS || "{}",
+  });
+  await ensureWorkspaceViewerAccess({ token, workspaceId, principalIds });
 }
 
 function findOwnedWorkspace(workspaces, { displayName, description, capacityId }) {
@@ -443,6 +537,8 @@ async function provisionFeatureWorkspace(branch) {
     writeManifest(branch, manifest);
   }
 
+  await grantWorkflowWorkspaceAccess(token, workspace.id);
+
   const connectRequest = buildGitConnectRequest({
     branch,
     connectionId: process.env.FABRIC_GITHUB_CONNECTION_ID,
@@ -654,13 +750,15 @@ async function runCli() {
   }
   if (mode === "associate") {
     const prNumber = Number(process.argv[4]);
-    await associatePullRequest({
+    const manifest = await associatePullRequest({
       branch,
       prNumber,
       read: () => readManifest(branch),
       provision: () => provisionFeatureWorkspace(branch),
       write: writeManifest,
     });
+    const token = await getFabricToken();
+    await grantWorkflowWorkspaceAccess(token, manifest.workspaceId);
     console.log(`Associated ${branch} workspace with PR #${prNumber}`);
     return;
   }
@@ -774,6 +872,8 @@ module.exports = {
   isCleanupEvent,
   isSafeCleanupTarget,
   buildGitConnectRequest,
+  resolveWorkspaceViewerIds,
+  ensureWorkspaceViewerAccess,
   findOwnedWorkspace,
   resolveGitSyncHashes,
   canCleanupClosedPr,
