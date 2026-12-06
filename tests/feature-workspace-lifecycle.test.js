@@ -162,6 +162,204 @@ test("merged cleanup requires exact merge commit sync success", () => {
   );
 });
 
+test("merged workspace recovery accepts a synced descendant containing the merge", () => {
+  const mergeCommitSha = "a".repeat(40);
+  const currentDevelopmentHeadSha = "b".repeat(40);
+  const recovery = {
+    branch: "feature/lifecycle",
+    prNumber: 42,
+    mergeCommitSha,
+    currentDevelopmentHeadSha,
+    syncHeadSha: currentDevelopmentHeadSha,
+    syncConclusion: "success",
+    mergeCommitIsAncestor: true,
+    ownershipCount: 1,
+    pullRequest: {
+      number: 42,
+      merged: true,
+      baseRef: "development",
+      baseRepository: lifecycle.REPOSITORY,
+      headRef: "feature/lifecycle",
+      headRepository: lifecycle.REPOSITORY,
+      mergeCommitSha,
+    },
+    manifest: {
+      repository: lifecycle.REPOSITORY,
+      branch: "feature/lifecycle",
+      prNumber: 42,
+      workspaceId: "cccccccc-cccc-cccc-cccc-cccccccccccc",
+      workspaceName: "Feature - feature-lifecycle",
+    },
+  };
+
+  assert.equal(lifecycle.canRecoverMergedWorkspace(recovery), true);
+  assert.equal(
+    lifecycle.canRecoverMergedWorkspace({
+      ...recovery,
+      mergeCommitIsAncestor: false,
+    }),
+    false,
+  );
+  assert.equal(
+    lifecycle.canRecoverMergedWorkspace({
+      ...recovery,
+      syncConclusion: "failure",
+    }),
+    false,
+  );
+  assert.equal(
+    lifecycle.canRecoverMergedWorkspace({
+      ...recovery,
+      ownershipCount: 2,
+    }),
+    false,
+  );
+  assert.equal(
+    lifecycle.canRecoverMergedWorkspace({
+      ...recovery,
+      pullRequest: { ...recovery.pullRequest, headRepository: "fork/repo" },
+    }),
+    false,
+  );
+  assert.equal(
+    lifecycle.canRecoverMergedWorkspace({
+      ...recovery,
+      manifest: { ...recovery.manifest, prNumber: 7 },
+    }),
+    false,
+  );
+});
+
+test("merged workspace recovery preserves ownership when current sync is unsuccessful", async () => {
+  const mergeCommitSha = "a".repeat(40);
+  const currentDevelopmentHeadSha = "b".repeat(40);
+  const deleted = [];
+
+  await assert.rejects(
+    lifecycle.recoverMergedWorkspace({
+      branch: "feature/lifecycle",
+      prNumber: 42,
+      mergeCommitSha,
+      expectedDevelopmentHeadSha: currentDevelopmentHeadSha,
+      read: () => ({
+        repository: lifecycle.REPOSITORY,
+        branch: "feature/lifecycle",
+        prNumber: 42,
+        workspaceId: "cccccccc-cccc-cccc-cccc-cccccccccccc",
+        workspaceName: "Feature - feature-lifecycle",
+      }),
+      getPullRequest: () => ({
+        number: 42,
+        merged: true,
+        baseRef: "development",
+        baseRepository: lifecycle.REPOSITORY,
+        headRef: "feature/lifecycle",
+        headRepository: lifecycle.REPOSITORY,
+        mergeCommitSha,
+      }),
+      getCurrentDevelopmentHead: () => currentDevelopmentHeadSha,
+      getCheckedOutHead: () => currentDevelopmentHeadSha,
+      isAncestor: () => true,
+      waitForSync: async () => "failure",
+      countOwnership: () => 1,
+      deleteWorkspace: async (branch) => deleted.push(branch),
+    }),
+    /preserving workspace/i,
+  );
+
+  assert.deepEqual(deleted, []);
+});
+
+test("merged workspace recovery deletes only after current-head evidence is verified", async () => {
+  const mergeCommitSha = "a".repeat(40);
+  const currentDevelopmentHeadSha = "b".repeat(40);
+  const calls = [];
+  const result = await lifecycle.recoverMergedWorkspace({
+    branch: "feature/lifecycle",
+    prNumber: 42,
+    mergeCommitSha,
+    expectedDevelopmentHeadSha: currentDevelopmentHeadSha,
+    read: () => ({
+      repository: lifecycle.REPOSITORY,
+      branch: "feature/lifecycle",
+      prNumber: 42,
+      workspaceId: "cccccccc-cccc-cccc-cccc-cccccccccccc",
+      workspaceName: "Feature - feature-lifecycle",
+    }),
+    getPullRequest: () => ({
+      number: 42,
+      merged: true,
+      baseRef: "development",
+      baseRepository: lifecycle.REPOSITORY,
+      headRef: "feature/lifecycle",
+      headRepository: lifecycle.REPOSITORY,
+      mergeCommitSha,
+    }),
+    getCurrentDevelopmentHead: () => currentDevelopmentHeadSha,
+    getCheckedOutHead: () => currentDevelopmentHeadSha,
+    isAncestor: () => true,
+    waitForSync: async (headSha) => {
+      calls.push(["sync", headSha]);
+      return "success";
+    },
+    countOwnership: () => 1,
+    deleteWorkspace: async (branch) => {
+      calls.push(["delete-workspace", branch]);
+      return { deleted: true, workspaceId: "cccccccc-cccc-cccc-cccc-cccccccccccc" };
+    },
+  });
+
+  assert.equal(result.deleted, true);
+  assert.deepEqual(calls, [
+    ["sync", currentDevelopmentHeadSha],
+    ["delete-workspace", "feature/lifecycle"],
+  ]);
+});
+
+test("merged workspace recovery preserves ownership if Development advances during verification", async () => {
+  const mergeCommitSha = "a".repeat(40);
+  const currentDevelopmentHeadSha = "b".repeat(40);
+  const deleted = [];
+  let headReads = 0;
+
+  await assert.rejects(
+    lifecycle.recoverMergedWorkspace({
+      branch: "feature/lifecycle",
+      prNumber: 42,
+      mergeCommitSha,
+      expectedDevelopmentHeadSha: currentDevelopmentHeadSha,
+      read: () => ({
+        repository: lifecycle.REPOSITORY,
+        branch: "feature/lifecycle",
+        prNumber: 42,
+        workspaceId: "cccccccc-cccc-cccc-cccc-cccccccccccc",
+        workspaceName: "Feature - feature-lifecycle",
+      }),
+      getPullRequest: () => ({
+        number: 42,
+        merged: true,
+        baseRef: "development",
+        baseRepository: lifecycle.REPOSITORY,
+        headRef: "feature/lifecycle",
+        headRepository: lifecycle.REPOSITORY,
+        mergeCommitSha,
+      }),
+      getCurrentDevelopmentHead: () => {
+        headReads += 1;
+        return headReads === 1 ? currentDevelopmentHeadSha : "c".repeat(40);
+      },
+      getCheckedOutHead: () => currentDevelopmentHeadSha,
+      isAncestor: () => true,
+      waitForSync: async () => "success",
+      countOwnership: () => 1,
+      deleteWorkspace: async (branch) => deleted.push(branch),
+    }),
+    /Development moved during sync verification/i,
+  );
+
+  assert.deepEqual(deleted, []);
+});
+
 test("missing Development sync workflow is reported as an unverified sync", async () => {
   const missingWorkflow = new Error("gh run list failed");
   missingWorkflow.stderr = Buffer.from(
@@ -819,6 +1017,15 @@ test("lifecycle workflow uses trusted push/PR/delete events and least-privilege 
   assert.doesNotMatch(workflow, /pull_request_target/);
   assert.match(workflow, /feature\/\*\*/);
   assert.match(workflow, /pull_request:/);
+  assert.match(workflow, /workflow_dispatch:/);
+  assert.match(workflow, /recover-merged-workspace:/);
+  assert.match(workflow, /github\.ref == 'refs\/heads\/development'/);
+  assert.match(
+    workflow,
+    /recover-merged-workspace:[\s\S]*?permissions:\s*\n\s+actions: read\s*\n\s+contents: read/,
+  );
+  assert.match(workflow, /recover-merged/);
+  assert.match(workflow, /EXPECTED_DEVELOPMENT_SHA: \$\{\{ github\.sha \}\}/);
   assert.match(workflow, /github\.event\.pull_request\.merged == false/);
   assert.match(workflow, /github\.event\.pull_request\.merged == true/);
   assert.match(workflow, /github\.event_name == 'delete'/);
