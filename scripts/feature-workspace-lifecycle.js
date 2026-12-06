@@ -341,6 +341,50 @@ function canCleanupMergedPr({
   );
 }
 
+function canRecoverMergedWorkspace({
+  branch,
+  prNumber,
+  mergeCommitSha,
+  currentDevelopmentHeadSha,
+  syncHeadSha,
+  syncConclusion,
+  mergeCommitIsAncestor,
+  ownershipCount,
+  pullRequest,
+  manifest,
+}) {
+  const expectedWorkspaceName = `Feature - ${branch}`.replace(
+    /[^a-zA-Z0-9 -]/g,
+    "-",
+  );
+  return (
+    /^feature\/[^/]+(?:\/[^/]+)*$/.test(branch || "") &&
+    Number.isInteger(prNumber) &&
+    prNumber > 0 &&
+    /^[0-9a-f]{40}$/i.test(mergeCommitSha || "") &&
+    /^[0-9a-f]{40}$/i.test(currentDevelopmentHeadSha || "") &&
+    pullRequest?.number === prNumber &&
+    pullRequest.merged === true &&
+    pullRequest.baseRef === "development" &&
+    pullRequest.baseRepository === REPOSITORY &&
+    pullRequest.headRef === branch &&
+    pullRequest.headRepository === REPOSITORY &&
+    pullRequest.mergeCommitSha === mergeCommitSha &&
+    mergeCommitIsAncestor === true &&
+    syncHeadSha === currentDevelopmentHeadSha &&
+    syncConclusion === "success" &&
+    manifest?.repository === REPOSITORY &&
+    manifest.branch === branch &&
+    manifest.prNumber === prNumber &&
+    manifest.workspaceName === expectedWorkspaceName &&
+    GUID_PATTERN.test(manifest.workspaceId || "") &&
+    isSafeCleanupTarget({
+      workspaceId: manifest.workspaceId,
+      ownershipCount,
+    })
+  );
+}
+
 async function withRetry(operation, attempts = 3, delayMs = 1000) {
   let lastError;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
@@ -426,6 +470,25 @@ function writeManifest(branch, manifest) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
   return file;
+}
+
+function countWorkspaceOwnership(workspaceId) {
+  if (!workspaceId) return 0;
+  const directory = path.join(
+    process.cwd(),
+    ".fabric",
+    "feature-workspaces",
+  );
+  if (!fs.existsSync(directory)) return 0;
+  return fs
+    .readdirSync(directory, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
+    .reduce((count, entry) => {
+      const manifest = JSON.parse(
+        fs.readFileSync(path.join(directory, entry.name), "utf8"),
+      );
+      return count + (manifest.workspaceId === workspaceId ? 1 : 0);
+    }, 0);
 }
 
 async function fabricRequest(token, method, urlPath, body, fetchImpl = fetch) {
@@ -879,6 +942,126 @@ async function waitForDevelopmentSync(
   return "not_reported";
 }
 
+function getPullRequestForRecovery(prNumber) {
+  const pullRequest = ghJson([
+    "api",
+    `repos/${REPOSITORY}/pulls/${prNumber}`,
+  ]);
+  return {
+    number: pullRequest.number,
+    merged: pullRequest.merged,
+    baseRef: pullRequest.base?.ref,
+    baseRepository: pullRequest.base?.repo?.full_name,
+    headRef: pullRequest.head?.ref,
+    headRepository: pullRequest.head?.repo?.full_name,
+    mergeCommitSha: pullRequest.merge_commit_sha,
+  };
+}
+
+function isCommitAncestor(ancestorSha, descendantSha) {
+  try {
+    execFileSync(
+      "git",
+      ["merge-base", "--is-ancestor", ancestorSha, descendantSha],
+      { stdio: "ignore" },
+    );
+    return true;
+  } catch (error) {
+    if (error.status === 1) return false;
+    throw error;
+  }
+}
+
+async function recoverMergedWorkspace({
+  branch,
+  prNumber,
+  mergeCommitSha,
+  expectedDevelopmentHeadSha,
+  read = readManifest,
+  getPullRequest = getPullRequestForRecovery,
+  getCurrentDevelopmentHead = () =>
+    ghJson([
+      "api",
+      `repos/${REPOSITORY}/branches/development`,
+    ]).commit.sha,
+  getCheckedOutHead = () =>
+    execFileSync("git", ["rev-parse", "HEAD"], {
+      encoding: "utf8",
+    }).trim(),
+  isAncestor = isCommitAncestor,
+  waitForSync = (headSha) => waitForDevelopmentSync(headSha),
+  countOwnership = countWorkspaceOwnership,
+  deleteWorkspace = deleteFeatureWorkspace,
+}) {
+  if (
+    !/^feature\/[^/]+(?:\/[^/]+)*$/.test(branch || "") ||
+    !Number.isInteger(prNumber) ||
+    prNumber < 1 ||
+    !/^[0-9a-f]{40}$/i.test(mergeCommitSha || "") ||
+    !/^[0-9a-f]{40}$/i.test(expectedDevelopmentHeadSha || "")
+  ) {
+    throw new Error("Invalid merged-workspace recovery input");
+  }
+
+  const manifest = read(branch);
+  const pullRequest = getPullRequest(prNumber);
+  const currentDevelopmentHeadSha = getCurrentDevelopmentHead();
+  const checkedOutHeadSha = getCheckedOutHead();
+  if (
+    currentDevelopmentHeadSha !== expectedDevelopmentHeadSha ||
+    checkedOutHeadSha !== expectedDevelopmentHeadSha
+  ) {
+    throw new Error(
+      `Development moved during recovery; expected ${expectedDevelopmentHeadSha}, ` +
+        `remote=${currentDevelopmentHeadSha}, checkout=${checkedOutHeadSha}; preserving workspace.`,
+    );
+  }
+
+  const syncConclusion = await waitForSync(currentDevelopmentHeadSha);
+  const headAfterSync = getCurrentDevelopmentHead();
+  if (headAfterSync !== expectedDevelopmentHeadSha) {
+    throw new Error(
+      `Development moved during sync verification; expected ${expectedDevelopmentHeadSha}, ` +
+        `remote=${headAfterSync}; preserving workspace.`,
+    );
+  }
+  const mergeCommitIsAncestor = isAncestor(
+    mergeCommitSha,
+    currentDevelopmentHeadSha,
+  );
+  const ownershipCount = countOwnership(manifest?.workspaceId);
+  if (
+    !canRecoverMergedWorkspace({
+      branch,
+      prNumber,
+      mergeCommitSha,
+      currentDevelopmentHeadSha,
+      syncHeadSha: currentDevelopmentHeadSha,
+      syncConclusion,
+      mergeCommitIsAncestor,
+      ownershipCount,
+      pullRequest,
+      manifest,
+    })
+  ) {
+    throw new Error(
+      `Merged-workspace recovery guard rejected ${branch}; preserving workspace.`,
+    );
+  }
+
+  const outcome = await deleteWorkspace(branch);
+  if (!outcome.deleted) {
+    throw new Error(
+      `Could not delete the verified workspace for ${branch}; ${outcome.reason || "preserving workspace"}.`,
+    );
+  }
+  console.log(
+    `Recovered workspace ${manifest.workspaceId} for ${branch}; ` +
+      `Development is verified at ${currentDevelopmentHeadSha}.`,
+  );
+  return { ...outcome, currentDevelopmentHeadSha };
+}
+
 async function runCli() {
   const mode = process.argv[2];
   const branch = process.argv[3];
@@ -918,6 +1101,15 @@ async function runCli() {
         { stdio: "inherit" },
       );
     }
+    return;
+  }
+  if (mode === "recover-merged") {
+    await recoverMergedWorkspace({
+      branch,
+      prNumber: Number(process.argv[4]),
+      mergeCommitSha: process.argv[5],
+      expectedDevelopmentHeadSha: process.argv[6],
+    });
     return;
   }
   if (mode === "close-unmerged") {
@@ -1008,7 +1200,7 @@ async function runCli() {
     return;
   }
   throw new Error(
-    "Usage: feature-workspace-lifecycle.js <provision|associate|sync-development|delete|close-unmerged|close-merged>",
+    "Usage: feature-workspace-lifecycle.js <provision|associate|sync-development|delete|recover-merged|close-unmerged|close-merged>",
   );
 }
 
@@ -1029,6 +1221,7 @@ module.exports = {
   buildGitConnectRequest,
   ensureWorkspaceGroupViewerAccess,
   findOwnedWorkspace,
+  canRecoverMergedWorkspace,
   resolveGitSyncHashes,
   canCleanupClosedPr,
   canCleanupMergedPr,
@@ -1041,8 +1234,10 @@ module.exports = {
   readManifest,
   writeManifest,
   getCleanupManifest,
+  countWorkspaceOwnership,
   buildDevelopmentSyncRequest,
   isDevelopmentSyncVerified,
   syncDevelopmentWorkspace,
   waitForDevelopmentSync,
+  recoverMergedWorkspace,
 };

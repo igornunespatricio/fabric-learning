@@ -11,6 +11,20 @@ on:
     types: [opened, synchronize, reopened, closed]
     branches:
       - development
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Feature branch recorded in the ownership manifest
+        required: true
+        type: string
+      pr_number:
+        description: Merged pull request number
+        required: true
+        type: string
+      merge_commit_sha:
+        description: Pull request merge commit SHA
+        required: true
+        type: string
 
 permissions:
   actions: read
@@ -160,6 +174,41 @@ jobs:
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
         run: node scripts/feature-workspace-lifecycle.js close-merged "${{ github.event.pull_request.head.ref }}" "${{ github.event.pull_request.merge_commit_sha }}" "${{ github.event.pull_request.head.sha }}"
+
+  recover-merged-workspace:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/development'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: development
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Recover workspace after verified descendant sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          BRANCH: ${{ inputs.branch }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          MERGE_COMMIT_SHA: ${{ inputs.merge_commit_sha }}
+          EXPECTED_DEVELOPMENT_SHA: ${{ github.sha }}
+        run: >-
+          node scripts/feature-workspace-lifecycle.js recover-merged
+          "$BRANCH" "$PR_NUMBER" "$MERGE_COMMIT_SHA" "$EXPECTED_DEVELOPMENT_SHA"
 
   abandoned-branch:
     if: github.event_name == 'delete'
