@@ -84,6 +84,29 @@ function findOwnedWorkspace(workspaces, { displayName, description, capacityId }
   return workspace;
 }
 
+function resolveGitSyncHashes({ initialized, status }) {
+  const workspaceHead =
+    typeof status?.workspaceHead === "string"
+      ? status.workspaceHead
+      : initialized?.workspaceHead;
+  const remoteCommitHash =
+    typeof status?.remoteCommitHash === "string" &&
+    status.remoteCommitHash.length > 0
+      ? status.remoteCommitHash
+      : initialized?.remoteCommitHash;
+
+  if (
+    typeof workspaceHead !== "string" ||
+    typeof remoteCommitHash !== "string" ||
+    remoteCommitHash.length === 0
+  ) {
+    throw new Error(
+      "Git initialization and status did not provide valid workspace and remote commit hashes",
+    );
+  }
+  return { workspaceHead, remoteCommitHash };
+}
+
 function canCleanupClosedPr({
   merged,
   repositoryVerified,
@@ -454,8 +477,9 @@ async function provisionFeatureWorkspace(branch) {
     );
   }
 
+  let initialized;
   if (gitConnection.gitConnectionState !== "ConnectedAndInitialized") {
-    const initialized = await withRetry(
+    initialized = await withRetry(
       () =>
         fabricRequest(
           token,
@@ -465,37 +489,65 @@ async function provisionFeatureWorkspace(branch) {
         ),
       3,
     );
-    if (initialized.requiredAction === "UpdateFromGit") {
-      if (!initialized.workspaceHead || !initialized.remoteCommitHash) {
-        throw new Error("Git initialization omitted the hashes required for UpdateFromGit");
-      }
-      await withRetry(
-        () =>
-          fabricRequest(
-            token,
-            "POST",
-            `/workspaces/${workspace.id}/git/updateFromGit`,
-            {
-              workspaceHead: initialized.workspaceHead,
-              remoteCommitHash: initialized.remoteCommitHash,
-              conflictResolution: {
-                conflictResolutionType: "Workspace",
-                conflictResolutionPolicy: "PreferRemote",
-              },
-              options: { allowOverrideItems: true },
-            },
-          ),
-        3,
-      );
-    } else if (initialized.requiredAction === "CommitToGit") {
+    if (initialized.requiredAction === "CommitToGit") {
       throw new Error(
         `Git initialization requested CommitToGit for ${workspace.id}; refusing to push workspace contents`,
       );
-    } else if (initialized.requiredAction !== "None") {
+    } else if (
+      initialized.requiredAction !== undefined &&
+      initialized.requiredAction !== "UpdateFromGit" &&
+      initialized.requiredAction !== "None"
+    ) {
       throw new Error(
         `Git initialization returned unsupported required action: ${initialized.requiredAction}`,
       );
     }
+  }
+
+  let status = await withRetry(
+    () =>
+      fabricRequest(token, "GET", `/workspaces/${workspace.id}/git/status`),
+    3,
+  );
+  let { workspaceHead, remoteCommitHash } = resolveGitSyncHashes({
+    initialized,
+    status,
+  });
+  if (workspaceHead !== remoteCommitHash) {
+    await withRetry(
+      () =>
+        fabricRequest(
+          token,
+          "POST",
+          `/workspaces/${workspace.id}/git/updateFromGit`,
+          {
+            workspaceHead,
+            remoteCommitHash,
+            conflictResolution: {
+              conflictResolutionType: "Workspace",
+              conflictResolutionPolicy: "PreferRemote",
+            },
+            options: { allowOverrideItems: true },
+          },
+        ),
+      3,
+    );
+    status = await withRetry(
+      () =>
+        fabricRequest(token, "GET", `/workspaces/${workspace.id}/git/status`),
+      3,
+    );
+    ({ workspaceHead, remoteCommitHash } = resolveGitSyncHashes({ status }));
+  }
+  if (workspaceHead !== remoteCommitHash) {
+    throw new Error(
+      `Workspace ${workspace.id} did not sync to the connected Git branch`,
+    );
+  }
+  if (!Array.isArray(status.changes) || status.changes.length > 0) {
+    throw new Error(
+      `Workspace ${workspace.id} still has Git changes after initialization`,
+    );
   }
 
   manifest = {
@@ -717,6 +769,7 @@ module.exports = {
   isSafeCleanupTarget,
   buildGitConnectRequest,
   findOwnedWorkspace,
+  resolveGitSyncHashes,
   canCleanupClosedPr,
   canCleanupMergedPr,
   withRetry,

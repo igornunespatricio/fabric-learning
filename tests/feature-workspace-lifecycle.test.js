@@ -257,6 +257,50 @@ test("workspace recovery only accepts a unique exact lifecycle-owned workspace",
   );
 });
 
+test("Git update accepts an empty initial workspace head and uses status as fallback", () => {
+  assert.deepEqual(
+    lifecycle.resolveGitSyncHashes({
+      initialized: {
+        workspaceHead: "",
+        remoteCommitHash: "remote-head",
+      },
+    }),
+    {
+      workspaceHead: "",
+      remoteCommitHash: "remote-head",
+    },
+  );
+  assert.deepEqual(
+    lifecycle.resolveGitSyncHashes({
+      initialized: { requiredAction: "UpdateFromGit" },
+      status: {
+        workspaceHead: "",
+        remoteCommitHash: "remote-head",
+      },
+    }),
+    {
+      workspaceHead: "",
+      remoteCommitHash: "remote-head",
+    },
+  );
+  assert.deepEqual(
+    lifecycle.resolveGitSyncHashes({
+      initialized: {
+        workspaceHead: "stale-workspace-head",
+        remoteCommitHash: "stale-remote-head",
+      },
+      status: {
+        workspaceHead: "current-workspace-head",
+        remoteCommitHash: "current-remote-head",
+      },
+    }),
+    {
+      workspaceHead: "current-workspace-head",
+      remoteCommitHash: "current-remote-head",
+    },
+  );
+});
+
 test("PR association provisions and records a missing ownership manifest", async () => {
   const writes = [];
   const result = await lifecycle.associatePullRequest({
