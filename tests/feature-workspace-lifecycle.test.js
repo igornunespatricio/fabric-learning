@@ -231,6 +231,17 @@ test("PR association refuses manifests belonging to another branch or repository
 
 test("non-retriable Fabric authentication errors fail immediately with actionable guidance", async () => {
   let requests = 0;
+  await lifecycle.fabricRequest(
+    "token-not-logged",
+    "GET",
+    "/workspaces",
+    undefined,
+    async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ value: [] }),
+    }),
+  );
   const request = () => {
     requests += 1;
     return lifecycle.fabricRequest(
@@ -254,7 +265,7 @@ test("non-retriable Fabric authentication errors fail immediately with actionabl
 
   await assert.rejects(
     lifecycle.withRetry(request, 3, 0),
-    /Service principals can create workspaces.*request-123/i,
+    /Create workspaces.*tenant setting.*security group.*capacity.*request-123/i,
   );
   assert.equal(requests, 1);
 });

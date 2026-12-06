@@ -179,15 +179,22 @@ async function fabricRequest(token, method, urlPath, body, fetchImpl = fetch) {
 
     if (response.status === 401) {
       const requestId = details?.requestId ? ` Request ID: ${details.requestId}.` : "";
-      const message =
-        `Fabric rejected the app-only token for ${method} ${urlPath} (401). ` +
-        "Verify the AZURE_TENANT_ID/client credentials and Fabric API token audience. " +
-        "In Fabric tenant settings, allow this service principal's security group under " +
-        "'Service principals can create workspaces, connections, and deployment pipelines'; " +
-        "for Git operations, also allow it under 'Service principals can call Fabric public APIs'. " +
-        "Confirm the service principal has Contributor or Admin access to the target capacity." +
+      const workspaceCreate =
+        method === "POST" && urlPath === "/workspaces";
+      const message = workspaceCreate
+        ? "Fabric rejected workspace creation (401) after the same token successfully listed workspaces. " +
+          "Check the separate 'Create workspaces' tenant setting and ensure the service principal " +
+          "or its security group is allowed. Also confirm the app is in the allowed security group " +
+          "for 'Service principals can create workspaces, connections, and deployment pipelines', " +
+          "and has Contributor or Admin access to the target capacity."
+        : `Fabric rejected the app-only token for ${method} ${urlPath} (401). ` +
+          "Verify the AZURE_TENANT_ID/client credentials and Fabric API token audience. " +
+          "Confirm this service principal is in an allowed security group for the applicable Fabric API setting.";
+      const fullMessage =
+        message +
+        " Git API calls also require 'Service principals can call Fabric public APIs'." +
         requestId;
-      const error = new Error(message);
+      const error = new Error(fullMessage);
       error.retriable = false;
       throw error;
     }
